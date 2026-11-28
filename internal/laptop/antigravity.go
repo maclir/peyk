@@ -150,7 +150,10 @@ func antigravityTranscript(t session.Transcript) string {
 // antigravityExchange is LastExchange for an Antigravity conversation. The
 // model comes from the newest planner response or prompt model-selection
 // record, even before the model writes its first reply or after the opening
-// prompt scrolls past the tail window.
+// prompt scrolls past the tail window. Antigravity does not write
+// transcript.jsonl until the first prompt, so an empty conversation with a
+// brain directory reports a /clear prompt at that directory's modification
+// time, matching Claude Code.
 func antigravityExchange(t session.Transcript) (reply, prompt *session.Message, model string) {
 	if t.ID == "" {
 		return nil, nil, ""
@@ -184,6 +187,11 @@ func antigravityExchange(t session.Transcript) (reply, prompt *session.Message, 
 	}
 	if reply != nil {
 		reply.Model = model
+	}
+	if reply == nil && prompt == nil && t.AppDir != "" {
+		if info, err := os.Stat(filepath.Join(t.AppDir, "brain", t.ID)); err == nil && info.IsDir() {
+			prompt = &session.Message{Text: session.ClearCommand, At: info.ModTime().UTC()}
+		}
 	}
 	return reply, prompt, model
 }

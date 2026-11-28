@@ -80,8 +80,37 @@ func TestAntigravityExchangeReadsThePromptTheReplyAndTheModelPicked(t *testing.T
 	plannerOnly := writeConversation(t, app, "/c/knip", "conv-tail", []string{
 		`{"step_index": 50, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "model": "gemini-4-neon-high", "content": "Done."}`,
 	}, nil)
-	if _, _, m := LastExchange(plannerOnly); m != "gemini-4-neon-high" {
-		t.Fatalf("planner model = %q, want gemini-4-neon-high", m)
+	if r, p, m := LastExchange(plannerOnly); r == nil || p != nil || m != "gemini-4-neon-high" {
+		t.Fatalf("planner only: reply = %+v, prompt = %+v, model = %q", r, p, m)
+	}
+}
+
+func TestClearedAntigravityConversationTimestampsFromBrainDir(t *testing.T) {
+	app := t.TempDir()
+	clearedAt := time.Date(2026, 11, 28, 22, 40, 55, 0, time.UTC)
+	brainDir := filepath.Join(app, "brain", "conv-empty")
+	if err := os.MkdirAll(filepath.Join(brainDir, "scratch"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(brainDir, clearedAt, clearedAt); err != nil {
+		t.Fatal(err)
+	}
+	setLatest(t, app, "/c/popq", "conv-empty")
+
+	tr := AntigravityTranscript(app, "/c/popq", "")
+	s := session.Snapshot{Transcript: tr}
+	s.SetExchange(LastExchange(tr))
+	if !s.Cleared || s.Message != nil {
+		t.Fatalf("cleared = %v, message = %+v; want cleared with no reply", s.Cleared, s.Message)
+	}
+	if s.Prompt == nil || s.Prompt.Text != session.ClearCommand || !s.Prompt.At.Equal(clearedAt) {
+		t.Fatalf("prompt = %+v, want /clear at %v", s.Prompt, clearedAt)
+	}
+	if !s.Activity().Equal(clearedAt) {
+		t.Fatalf("activity = %v, want %v", s.Activity(), clearedAt)
+	}
+	if promptAdvanced(s.Prompt, s.Prompt) {
+		t.Fatal("a cleared conversation's synthetic /clear prompt must not count as a delivered prompt")
 	}
 }
 
