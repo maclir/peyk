@@ -46,7 +46,8 @@ func (a Aoe) Answer(ctx context.Context, id string, t session.Transcript, questi
 			return ErrAnswered
 		}
 		if done {
-			return a.Deliver(ctx, id, t, text, 0, poll)
+			_, err := a.Deliver(ctx, id, t, text, 0, poll)
+			return err
 		}
 		select {
 		case <-ctx.Done():

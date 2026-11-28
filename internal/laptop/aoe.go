@@ -118,19 +118,22 @@ func (a Aoe) Send(ctx context.Context, id, text string) error {
 
 // Deliver sends text to a session and, when t can record a human prompt for
 // text, waits up to wait (or until ctx ends when wait <= 0) for the prompt to
-// appear in t's transcript. Slash commands and sessions without a known
-// transcript location return once aoe send succeeds.
-func (a Aoe) Deliver(ctx context.Context, id string, t session.Transcript, text string, wait, poll time.Duration) error {
+// appear in the session's transcript, returning the conversation id where it
+// landed. Starting a stopped or cleared session can open a new conversation,
+// so verification follows t's own conversation as well as a new one opened for
+// the same working directory. Slash commands and sessions without a known
+// transcript location return ("", nil) once aoe send succeeds.
+func (a Aoe) Deliver(ctx context.Context, id string, t session.Transcript, text string, wait, poll time.Duration) (string, error) {
 	verify := canVerifyPrompt(t, text)
-	var before *session.Message
+	var base promptBaseline
 	if verify {
-		before = latestPrompt(t)
+		base = capturePromptBaseline(t)
 	}
 	if err := a.Send(ctx, id, text); err != nil {
-		return err
+		return "", err
 	}
 	if !verify {
-		return nil
+		return "", nil
 	}
 	waitCtx := ctx
 	if wait > 0 {
@@ -139,12 +142,12 @@ func (a Aoe) Deliver(ctx context.Context, id string, t session.Transcript, text 
 		defer cancel()
 	}
 	for {
-		if promptAdvanced(before, latestPrompt(t)) {
-			return nil
+		if conv, ok := base.delivered(); ok {
+			return conv, nil
 		}
 		select {
 		case <-waitCtx.Done():
-			return fmt.Errorf("the session did not record the prompt: %w", waitCtx.Err())
+			return "", fmt.Errorf("the session did not record the prompt: %w", waitCtx.Err())
 		case <-time.After(poll):
 		}
 	}
@@ -163,14 +166,119 @@ func canVerifyPrompt(t session.Transcript, text string) bool {
 	return t.Dir != ""
 }
 
-func latestPrompt(t session.Transcript) *session.Message {
-	if t.Tool == session.Antigravity && t.ID == "" {
-		if id := LatestAntigravityConversation(t.AppDir, t.Workdir); id != "" {
-			t = t.WithID(id)
+// promptBaseline holds what a session's transcripts recorded right before a
+// send, so Deliver recognizes prompts landing in t's conversation or in a new
+// conversation opened when starting a stopped session, without mistaking an
+// older conversation's prompt for a new delivery.
+type promptBaseline struct {
+	transcript   session.Transcript
+	own          *session.Message
+	agLatestConv string
+	agLatest     *session.Message
+	claudeFiles  map[string]bool
+	claudeRecent map[string]*session.Message
+}
+
+func capturePromptBaseline(t session.Transcript) promptBaseline {
+	b := promptBaseline{transcript: t}
+	if t.ID != "" {
+		_, b.own, _ = LastExchange(t)
+	}
+	if t.Tool == session.Antigravity && t.AppDir != "" && t.Workdir != "" {
+		b.agLatestConv = LatestAntigravityConversation(t.AppDir, t.Workdir)
+		if b.agLatestConv != "" {
+			if b.agLatestConv == t.ID {
+				b.agLatest = b.own
+			} else {
+				_, b.agLatest, _ = LastExchange(t.WithID(b.agLatestConv))
+			}
 		}
 	}
-	_, p, _ := LastExchange(t)
-	return p
+	if t.Tool == "" && t.Dir != "" {
+		b.claudeFiles = claudeTranscriptIDs(t.Dir)
+		if t.ID == "" {
+			b.claudeRecent = recentClaudePrompts(t.Dir)
+		}
+	}
+	return b
+}
+
+func (b promptBaseline) delivered() (string, bool) {
+	t := b.transcript
+	if t.ID != "" {
+		_, after, _ := LastExchange(t)
+		if promptAdvanced(b.own, after) {
+			return t.ID, true
+		}
+	}
+	if t.Tool == session.Antigravity && t.AppDir != "" && t.Workdir != "" {
+		if cur := LatestAntigravityConversation(t.AppDir, t.Workdir); cur != "" && cur != t.ID {
+			var before *session.Message
+			if cur == b.agLatestConv {
+				before = b.agLatest
+			}
+			_, after, _ := LastExchange(t.WithID(cur))
+			if promptAdvanced(before, after) {
+				return cur, true
+			}
+		}
+	}
+	if t.Tool == "" && t.Dir != "" {
+		candidates := newestFirst(t.Dir)
+		if len(candidates) > recentTranscripts {
+			candidates = candidates[:recentTranscripts]
+		}
+		for _, path := range candidates {
+			cid := strings.TrimSuffix(filepath.Base(path), ".jsonl")
+			if cid == t.ID {
+				continue
+			}
+			if !b.claudeFiles[cid] {
+				_, after, _ := lastInFile(path)
+				if promptAdvanced(nil, after) {
+					return cid, true
+				}
+				continue
+			}
+			if t.ID == "" {
+				if before, ok := b.claudeRecent[cid]; ok {
+					_, after, _ := lastInFile(path)
+					if promptAdvanced(before, after) {
+						return cid, true
+					}
+				}
+			}
+		}
+	}
+	return "", false
+}
+
+func claudeTranscriptIDs(dir string) map[string]bool {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	seen := make(map[string]bool, len(entries))
+	for _, e := range entries {
+		if !e.IsDir() && strings.HasSuffix(e.Name(), ".jsonl") {
+			seen[strings.TrimSuffix(e.Name(), ".jsonl")] = true
+		}
+	}
+	return seen
+}
+
+func recentClaudePrompts(dir string) map[string]*session.Message {
+	candidates := newestFirst(dir)
+	if len(candidates) > recentTranscripts {
+		candidates = candidates[:recentTranscripts]
+	}
+	out := make(map[string]*session.Message, len(candidates))
+	for _, path := range candidates {
+		cid := strings.TrimSuffix(filepath.Base(path), ".jsonl")
+		_, p, _ := lastInFile(path)
+		out[cid] = p
+	}
+	return out
 }
 
 func promptAdvanced(before, after *session.Message) bool {
@@ -272,7 +380,7 @@ func (a Aoe) Resume(ctx context.Context, id string, t session.Transcript, conver
 // waitReady polls aoe until the session reaches a prompt state: "idle", or
 // "waiting" for Antigravity (where aoe reports an idle auto-mode prompt as
 // waiting). When tmux is reachable, it also requires the input box to be drawn
-// without an open dialog or running turn.
+// without an open modal dialog.
 func (a Aoe) waitReady(ctx context.Context, id string, poll time.Duration) error {
 	var lastStatus string
 	var lastErr error
@@ -324,6 +432,10 @@ func (a Aoe) paneAcceptsInput(ctx context.Context, id string) bool {
 	return paneReady(screen)
 }
 
+// paneReady reports whether the bottom of the tmux pane has drawn the input
+// box without an open modal dialog. Antigravity's "esc to cancel" footer sits
+// beneath a live input box once the TUI has started (for example during aoe's
+// automatic restart wake-up turn), so it does not block readiness.
 func paneReady(screen []byte) bool {
 	lines := bytes.Split(screen, []byte("\n"))
 	var bottom [][]byte
@@ -334,7 +446,7 @@ func paneReady(screen []byte) bool {
 	}
 	rules := 0
 	for _, line := range bottom {
-		if bytes.Contains(line, []byte(dialogHint)) || bytes.Contains(line, []byte("esc to cancel")) {
+		if bytes.Contains(line, []byte(dialogHint)) {
 			return false
 		}
 		if bytes.Contains(line, []byte("────────")) {

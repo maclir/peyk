@@ -23,7 +23,7 @@ type actions struct {
 // transcript after aoe send returns.
 const deliverWithin = 15 * time.Second
 
-func (a actions) Send(ctx context.Context, session string, t session.Transcript, text string) error {
+func (a actions) Send(ctx context.Context, session string, t session.Transcript, text string) (string, error) {
 	return a.aoe.Deliver(ctx, session, t, text, deliverWithin, 250*time.Millisecond)
 }
 

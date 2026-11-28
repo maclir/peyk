@@ -718,10 +718,11 @@ func TestStartRestartAndResumeWaitUntilReady(t *testing.T) {
 		}
 	})
 
-	t.Run("antigravity accepts waiting once pane is not running", func(t *testing.T) {
+	t.Run("antigravity accepts waiting once input box is drawn, including wake-up turns", func(t *testing.T) {
 		panes := []string{
+			"Starting Antigravity...\n",
+			"──────────\nYes, trust\nEsc to cancel\n",
 			"──────────\n>\n──────────\nesc to cancel\n",
-			"──────────\n>\n──────────\n? for shortcuts\n",
 		}
 		var pi int
 		run := func(_ context.Context, _ string, name string, args ...string) ([]byte, error) {
@@ -740,11 +741,11 @@ func TestStartRestartAndResumeWaitUntilReady(t *testing.T) {
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 		defer cancel()
-		if err := (Aoe{Profile: "p", Run: run}).Start(ctx, "87654321abcd", time.Millisecond); err != nil {
+		if err := (Aoe{Profile: "p", Run: run}).Restart(ctx, "87654321abcd", time.Millisecond); err != nil {
 			t.Fatal(err)
 		}
-		if pi != 2 {
-			t.Fatalf("pane checks = %d, want 2", pi)
+		if pi != 3 {
+			t.Fatalf("pane checks = %d, want 3", pi)
 		}
 	})
 
@@ -787,13 +788,18 @@ func TestDeliverVerifiesPromptArrival(t *testing.T) {
 		tr := session.Transcript{Dir: TranscriptDir(claude, work), ID: "c1"}
 		run := func(context.Context, string, string, ...string) ([]byte, error) { return nil, nil }
 
-		done := make(chan error, 1)
+		type res struct {
+			conv string
+			err  error
+		}
+		done := make(chan res, 1)
 		go func() {
-			done <- (Aoe{Profile: "p", Run: run}).Deliver(context.Background(), "k", tr, "new ask", time.Second, time.Millisecond)
+			conv, err := (Aoe{Profile: "p", Run: run}).Deliver(context.Background(), "k", tr, "new ask", time.Second, time.Millisecond)
+			done <- res{conv, err}
 		}()
 		select {
-		case err := <-done:
-			t.Fatalf("returned before prompt landed: %v", err)
+		case r := <-done:
+			t.Fatalf("returned before prompt landed: %+v", r)
 		case <-time.After(15 * time.Millisecond):
 		}
 		f, err := os.OpenFile(filepath.Join(tr.Dir, "c1.jsonl"), os.O_APPEND|os.O_WRONLY, 0)
@@ -802,8 +808,8 @@ func TestDeliverVerifiesPromptArrival(t *testing.T) {
 		}
 		_, _ = f.WriteString(human("2026-11-14T09:01:00Z", `"new ask"`) + "\n")
 		f.Close()
-		if err := <-done; err != nil {
-			t.Fatalf("deliver err = %v", err)
+		if r := <-done; r.err != nil || r.conv != "c1" {
+			t.Fatalf("deliver = %+v, want conv c1", r)
 		}
 	})
 
@@ -812,7 +818,7 @@ func TestDeliverVerifiesPromptArrival(t *testing.T) {
 		writeTranscript(t, claude, work, "fresh", time.Now(), clearEntry("2026-11-14T09:00:00Z"))
 		tr := session.Transcript{Dir: TranscriptDir(claude, work), ID: "fresh"}
 		run := func(context.Context, string, string, ...string) ([]byte, error) { return nil, nil }
-		err := (Aoe{Profile: "p", Run: run}).Deliver(context.Background(), "k", tr, "hello", 20*time.Millisecond, time.Millisecond)
+		_, err := (Aoe{Profile: "p", Run: run}).Deliver(context.Background(), "k", tr, "hello", 20*time.Millisecond, time.Millisecond)
 		if err == nil || !strings.Contains(err.Error(), "did not record the prompt") {
 			t.Fatalf("err = %v", err)
 		}
@@ -831,8 +837,8 @@ func TestDeliverVerifiesPromptArrival(t *testing.T) {
 			_, err = f.WriteString(queued("2026-11-14T09:00:30Z", "second") + "\n")
 			return nil, err
 		}
-		if err := (Aoe{Profile: "p", Run: run}).Deliver(context.Background(), "k", tr, "second", time.Second, time.Millisecond); err != nil {
-			t.Fatal(err)
+		if conv, err := (Aoe{Profile: "p", Run: run}).Deliver(context.Background(), "k", tr, "second", time.Second, time.Millisecond); err != nil || conv != "c1" {
+			t.Fatalf("deliver = (%q, %v)", conv, err)
 		}
 	})
 
@@ -841,11 +847,11 @@ func TestDeliverVerifiesPromptArrival(t *testing.T) {
 		tr := session.Transcript{Dir: TranscriptDir(claude, work), ID: "c1"}
 		run := func(context.Context, string, string, ...string) ([]byte, error) { return nil, nil }
 		a := Aoe{Profile: "p", Run: run}
-		if err := a.Deliver(context.Background(), "k", tr, "/model sonnet", 10*time.Millisecond, time.Millisecond); err != nil {
-			t.Fatalf("slash command failed: %v", err)
+		if conv, err := a.Deliver(context.Background(), "k", tr, "/model sonnet", 10*time.Millisecond, time.Millisecond); err != nil || conv != "" {
+			t.Fatalf("slash command = (%q, %v)", conv, err)
 		}
-		if err := a.Deliver(context.Background(), "k", session.Transcript{}, "hello", 10*time.Millisecond, time.Millisecond); err != nil {
-			t.Fatalf("unknown transcript failed: %v", err)
+		if conv, err := a.Deliver(context.Background(), "k", session.Transcript{}, "hello", 10*time.Millisecond, time.Millisecond); err != nil || conv != "" {
+			t.Fatalf("unknown transcript = (%q, %v)", conv, err)
 		}
 	})
 
@@ -859,8 +865,76 @@ func TestDeliverVerifiesPromptArrival(t *testing.T) {
 			line := `{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","created_at":"2026-11-14T09:01:00Z","content":"<USER_REQUEST>hello</USER_REQUEST>"}`
 			return nil, os.WriteFile(filepath.Join(tr.Dir, "transcript.jsonl"), []byte(line+"\n"), 0o644)
 		}
-		if err := (Aoe{Profile: "p", Run: run}).Deliver(context.Background(), "g", tr, "hello", time.Second, time.Millisecond); err != nil {
-			t.Fatal(err)
+		if conv, err := (Aoe{Profile: "p", Run: run}).Deliver(context.Background(), "g", tr, "hello", time.Second, time.Millisecond); err != nil || conv != "ag-1" {
+			t.Fatalf("deliver = (%q, %v)", conv, err)
+		}
+	})
+
+	t.Run("follows new antigravity conversation after clear and stop", func(t *testing.T) {
+		appDir, work := t.TempDir(), "/c/gemi"
+		writeLast := func(conv string) {
+			t.Helper()
+			if err := os.MkdirAll(filepath.Join(appDir, "cache"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(appDir, "cache", "last_conversations.json"), []byte(`{"`+work+`":"`+conv+`"}`), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		writeStep := func(conv, text string) {
+			t.Helper()
+			dir := filepath.Join(appDir, "brain", conv, ".system_generated", "logs")
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			line := `{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","created_at":"2026-11-14T09:01:00Z","content":"<USER_REQUEST>` + text + `</USER_REQUEST>"}`
+			if err := os.WriteFile(filepath.Join(dir, "transcript.jsonl"), []byte(line+"\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		// Before send: cache still points to the pre-clear conversation while
+		// the session's transcript points to the empty cleared directory.
+		writeStep("old-conv", "older task")
+		writeLast("old-conv")
+		tr := session.Transcript{Tool: session.Antigravity, AppDir: appDir, Workdir: work}.WithID("empty-cleared")
+
+		noop := func(context.Context, string, string, ...string) ([]byte, error) { return nil, nil }
+		if _, err := (Aoe{Profile: "p", Run: noop}).Deliver(context.Background(), "g", tr, "new task", 20*time.Millisecond, time.Millisecond); err == nil || !strings.Contains(err.Error(), "did not record the prompt") {
+			t.Fatalf("stale old conversation matched without a new prompt: err = %v", err)
+		}
+
+		// Starting the stopped Antigravity session opens a brand-new
+		// conversation and records the prompt there.
+		startNew := func(context.Context, string, string, ...string) ([]byte, error) {
+			writeStep("new-conv", "new task")
+			writeLast("new-conv")
+			return nil, nil
+		}
+		conv, err := (Aoe{Profile: "p", Run: startNew}).Deliver(context.Background(), "g", tr, "new task", time.Second, time.Millisecond)
+		if err != nil || conv != "new-conv" {
+			t.Fatalf("deliver = (%q, %v), want (new-conv, nil)", conv, err)
+		}
+	})
+
+	t.Run("follows new claude transcript opened on send", func(t *testing.T) {
+		claude, work := t.TempDir(), "/w"
+		writeTranscript(t, claude, work, "old", time.Now().Add(-time.Minute), human("2026-11-14T08:00:00Z", `"old"`))
+		writeTranscript(t, claude, work, "fresh", time.Now(), clearEntry("2026-11-14T09:00:00Z"))
+		tr := session.Transcript{Dir: TranscriptDir(claude, work), ID: "fresh"}
+
+		noop := func(context.Context, string, string, ...string) ([]byte, error) { return nil, nil }
+		if _, err := (Aoe{Profile: "p", Run: noop}).Deliver(context.Background(), "k", tr, "new ask", 20*time.Millisecond, time.Millisecond); err == nil || !strings.Contains(err.Error(), "did not record the prompt") {
+			t.Fatalf("older transcript matched without a new prompt: err = %v", err)
+		}
+
+		startNew := func(context.Context, string, string, ...string) ([]byte, error) {
+			writeTranscript(t, claude, work, "restarted", time.Now().Add(time.Second), human("2026-11-14T09:05:00Z", `"new ask"`))
+			return nil, nil
+		}
+		conv, err := (Aoe{Profile: "p", Run: startNew}).Deliver(context.Background(), "k", tr, "new ask", time.Second, time.Millisecond)
+		if err != nil || conv != "restarted" {
+			t.Fatalf("deliver = (%q, %v), want (restarted, nil)", conv, err)
 		}
 	})
 }

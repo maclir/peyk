@@ -28,13 +28,14 @@ const (
 type fakeActions struct {
 	calls       []string
 	transcripts []session.Transcript
+	sendConv    string
 	sendErr     error
 }
 
-func (f *fakeActions) Send(_ context.Context, s string, t session.Transcript, text string) error {
+func (f *fakeActions) Send(_ context.Context, s string, t session.Transcript, text string) (string, error) {
 	f.calls = append(f.calls, "send "+s+": "+text)
 	f.transcripts = append(f.transcripts, t)
-	return f.sendErr
+	return f.sendConv, f.sendErr
 }
 func (f *fakeActions) Create(_ context.Context, dir, title string) (string, error) {
 	f.calls = append(f.calls, "create "+title+" in "+dir)
@@ -901,5 +902,62 @@ func TestSendPassesTranscriptAndReportsDeliveryFailure(t *testing.T) {
 	res := mem.Updated(store.Commands, "c2")
 	if res["status"] != command.Failed || !strings.Contains(res["error"].(string), "did not record the prompt") {
 		t.Fatalf("failed reply = %v", res)
+	}
+}
+
+func TestDispatchAndReplyFollowNewConversationOpenedOnSend(t *testing.T) {
+	ctx := context.Background()
+	ph := newPhone(t)
+	c := &fakeCollector{replies: map[string]*session.Message{"old-conv": {Text: "Done."}}}
+	base := session.Snapshot{
+		ID: "g", Title: "gemi", Path: "/c/gemi", Tool: session.Antigravity, State: session.Idle,
+		Transcript: session.Transcript{Tool: session.Antigravity, AppDir: "/app", Workdir: "/c/gemi"}.WithID("old-conv"),
+	}
+	base.SetExchange(c.Exchange(base.Transcript))
+	c.set(base)
+	mem := store.NewMemory()
+	acts := &fakeActions{}
+	a := newAgent(c, mem)
+	a.Commands = &Commands{Act: acts, Keys: func() ([]command.Key, error) { return []command.Key{ph.key}, nil }, Origin: testOrigin, RPID: testRP}
+	if err := a.Refresh(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	// Clear and stop leaves the session pointing at the empty pre-stop id.
+	if err := a.execute(ctx, ph.command("c1", command.Payload{Type: command.Stop, Session: "g", Clear: true}, a.Now())); err != nil {
+		t.Fatal(err)
+	}
+	if got := a.sessions["g"].Transcript.ID; got != "cleared-g" {
+		t.Fatalf("after clear+stop: transcript = %q, want cleared-g", got)
+	}
+
+	// Dispatch starts the stopped session, which opens a brand-new conversation.
+	_ = mem.Put(ctx, store.Tasks, "t1", store.Task{Project: "gemi", Text: "Fix bold text", Status: store.TaskQueued})
+	acts.sendConv = "restarted-conv"
+	if err := a.execute(ctx, ph.command("c2", command.Payload{Type: command.Dispatch, Project: "gemi", Task: "t1", Text: "Fix bold text"}, a.Now())); err != nil {
+		t.Fatal(err)
+	}
+	if got := mem.Updated(store.Commands, "c2")["status"]; got != command.Done {
+		t.Fatalf("dispatch status = %v", got)
+	}
+	if task := mem.Updated(store.Tasks, "t1"); task["status"] != store.TaskDispatched || task["conversation_id"] != "restarted-conv" {
+		t.Fatalf("task = %v, want dispatched in restarted-conv", task)
+	}
+	// Even while aoe/cache still reports the stale old-conv, the agent tracks
+	// restarted-conv instead of the dead cleared-g directory.
+	if got := a.sessions["g"].Transcript.ID; got != "restarted-conv" {
+		t.Fatalf("session transcript = %q, want restarted-conv", got)
+	}
+	if got := a.sessions["g"].Transcript.Dir; got != "/app/brain/restarted-conv/.system_generated/logs" {
+		t.Fatalf("session transcript dir = %q", got)
+	}
+
+	// A reply that lands in another conversation moves the session there too.
+	acts.sendConv = "replied-conv"
+	if err := a.execute(ctx, ph.command("c3", command.Payload{Type: command.Reply, Session: "g", Text: "Follow up"}, a.Now())); err != nil {
+		t.Fatal(err)
+	}
+	if got := a.sessions["g"].Transcript.ID; got != "replied-conv" {
+		t.Fatalf("after reply: session transcript = %q, want replied-conv", got)
 	}
 }
