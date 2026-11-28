@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 // @ts-expect-error plain browser modules without type declarations
 import { renderMarkdown } from '../../internal/web/static/markdown.js';
 // @ts-expect-error plain browser modules without type declarations
-import { STALE_AFTER_MS, ago, answerText, cardProgress, ciStatus, actionsLeft, hasProgress, laptopOnline, mergeReply, progressLine, pushLabel, quickAction, replyFields, shareSessions, sortSessions, tags, toolAction, nextPrototype, usageLeft, antigravityLeft, tightest, quotaState, MODEL_POOLS, modelFamily, modelName, antigravityPools, modelBase, modelVersions, sessionModel, modelSwitchState, onDefaultBranch, waitingReplies, LENSES, DEFAULT_IDEATE, isProjectLens, ideateText, toggleLens, pruneProjectLenses, openIdeas, ideaCount, lensName } from '../../internal/web/static/board.js';
+import { STALE_AFTER_MS, ago, answerText, cardProgress, ciStatus, actionsLeft, hasProgress, laptopOnline, mergeReply, progressLine, pushLabel, quickAction, replyFields, shareSessions, sortSessions, tags, toolAction, nextPrototype, usageLeft, antigravityLeft, tightest, quotaState, MODEL_POOLS, modelFamily, modelName, antigravityPools, modelBase, modelVersions, sessionModel, modelSwitchState, onDefaultBranch, waitingReplies, LENSES, DEFAULT_IDEATE, isProjectLens, ideateText, toggleLens, pruneProjectLenses, openIdeas, ideaCount, ideaTaskText, lensName } from '../../internal/web/static/board.js';
 
 describe('renderMarkdown', () => {
   it('escapes markup in replies', () => {
@@ -577,6 +577,15 @@ describe('ideas', () => {
     expect(openIdeas(ideas, 'knip').map((i) => i.id)).toEqual(['b', 'a']);
     expect(openIdeas(ideas, null).map((i) => i.id)).toEqual(['b', 'a', 'c']);
     expect(ideaCount(ideas, 'zynk')).toBe(1);
+  });
+
+  it('turns an idea into task text naming its commit, provenance, and re-check', () => {
+    expect(ideaTaskText({ prompt: ' Merge the formatters ', commit: ' c368a11 ' })).toBe(
+      'Merge the formatters\n\nThis task came from an agent investigation on commit c368a11. Check the current codebase first to see if it is still valuable to do; if not, explain why instead of making changes.',
+    );
+    expect(ideaTaskText({ prompt: 'Expire the pair link' })).toBe(
+      'Expire the pair link\n\nThis task came from an agent investigation. Check the current codebase first to see if it is still valuable to do; if not, explain why instead of making changes.',
+    );
   });
 });
 

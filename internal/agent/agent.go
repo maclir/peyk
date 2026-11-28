@@ -726,7 +726,11 @@ func (a *Agent) finishTasks(ctx context.Context) error {
 			fields["conversation_id"] = s.Transcript.ID
 		}
 		if t.Ideate != nil {
-			n, err := a.fileIdeas(ctx, id, t, s.Ideas)
+			head := ""
+			if s.Git != nil && s.Git.Last != nil {
+				head = s.Git.Last.Hash
+			}
+			n, err := a.fileIdeas(ctx, id, t, s.Ideas, head)
 			if err != nil {
 				return err
 			}
@@ -767,7 +771,7 @@ func (a *Agent) projectLenses(p session.Project) []idea.Lens {
 // fileIdeas publishes what an ideation task's run reported. Each idea's id
 // is the task's and its place, so filing a task's ideas twice rewrites them
 // rather than adding copies.
-func (a *Agent) fileIdeas(ctx context.Context, taskID string, t store.Task, drafts []idea.Draft) (int, error) {
+func (a *Agent) fileIdeas(ctx context.Context, taskID string, t store.Task, drafts []idea.Draft, commit string) (int, error) {
 	known, err := a.ideas(ctx, t.Project)
 	if err != nil {
 		return 0, err
@@ -775,7 +779,7 @@ func (a *Agent) fileIdeas(ctx context.Context, taskID string, t store.Task, draf
 	at := a.Now()
 	ideas := idea.Accept(drafts, *t.Ideate, known, a.projectLenses(a.projects[t.Project])...)
 	for n, i := range ideas {
-		i.Project, i.Task, i.CreatedAt = t.Project, taskID, at
+		i.Project, i.Task, i.Commit, i.CreatedAt = t.Project, taskID, commit, at
 		if err := a.Store.Put(ctx, store.Ideas, fmt.Sprintf("%s-%d", taskID, n+1), i); err != nil {
 			return n, err
 		}

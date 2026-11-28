@@ -203,7 +203,10 @@ type Idea struct {
 	Project string `firestore:"project"`
 	// Task is the ideation task that found it.
 	Task string `firestore:"task"`
-	Lens string `firestore:"lens"`
+	// Commit is HEAD when the ideation run finished, so a task created from
+	// the idea later can name the commit it was based on.
+	Commit string `firestore:"commit,omitempty"`
+	Lens   string `firestore:"lens"`
 	// LensName keeps the display label the idea was filed under so project
 	// lenses stay readable if .peyk/lenses.md later renames or removes them.
 	LensName string   `firestore:"lens_name,omitempty"`

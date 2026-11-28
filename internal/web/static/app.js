@@ -1,5 +1,5 @@
 import { renderMarkdown } from "./markdown.js";
-import { STATES, actionsLeft, activity, ago, usageLeft, antigravityLeft, tightest, quotaState, MODEL_POOLS, antigravityPools, modelVersions, sessionModel, modelSwitchState, answerText, awaitingReply, cardProgress, currentTask, filterQueue, hasProgress, laptopOnline, mergeReply, monogram, pendingLabel, pushLabel, queue, queueCounts, quickAction, rankAt, topRank, replyFields, resumeAction, doneError, searchProjects, sentState, sentTasks, shareSessions, sortProjects, sortSessions, tags, toolAction, waitingReplies, withDelivered, PROTOTYPE_KINDS, prototypeKind, nextPrototype, LENSES, IDEA_LIMITS, DEFAULT_IDEATE, isProjectLens, lensName, ideateText, toggleLens, pruneProjectLenses, openIdeas, ideaCount } from "./board.js";
+import { STATES, actionsLeft, activity, ago, usageLeft, antigravityLeft, tightest, quotaState, MODEL_POOLS, antigravityPools, modelVersions, sessionModel, modelSwitchState, answerText, awaitingReply, cardProgress, currentTask, filterQueue, hasProgress, laptopOnline, mergeReply, monogram, pendingLabel, pushLabel, queue, queueCounts, quickAction, rankAt, topRank, replyFields, resumeAction, doneError, searchProjects, sentState, sentTasks, shareSessions, sortProjects, sortSessions, tags, toolAction, waitingReplies, withDelivered, PROTOTYPE_KINDS, prototypeKind, nextPrototype, LENSES, IDEA_LIMITS, DEFAULT_IDEATE, isProjectLens, lensName, ideateText, toggleLens, pruneProjectLenses, openIdeas, ideaCount, ideaTaskText } from "./board.js";
 import { createDraftStore, createImageDraftStore } from "./drafts.js";
 import { MAX_IMAGES, imageID, orphanedImages, prepareImage } from "./images.js";
 import * as passkey from "./passkey.js";
@@ -2596,7 +2596,7 @@ async function start(cfg) {
       h("div", { class: "ttext ititle" }, i.title),
       i.why ? h("div", { class: "iwhy" }, i.why) : null,
       i.refs?.length ? h("div", { class: "irefs" }, i.refs.map((r) => h("code", {}, r))) : null,
-      h("details", { class: "iprompt" }, h("summary", {}, "Task"), h("div", { class: "ttext" }, i.prompt)),
+      h("details", { class: "iprompt" }, h("summary", {}, "Task"), h("div", { class: "ttext" }, ideaTaskText(i))),
       dismissing ? h("form", { class: "dismiss", onsubmit: (e) => { e.preventDefault(); dismissIdea(i, note.value.trim()); } },
         note,
         h("button", { type: "button", class: "link", onclick: () => { textDrafts.delete(dismissKey); state.dismissing = null; render(); } }, "Cancel"),
@@ -2617,7 +2617,7 @@ async function start(cfg) {
       t = await track(key, async () => {
         reveal(i.project);
         const batch = fs.writeBatch(db);
-        const task = { project: i.project, text: i.prompt, created_at: fs.serverTimestamp(), status: "queued", rank: topRank(state.tasks, Date.now()) };
+        const task = { project: i.project, text: ideaTaskText(i), created_at: fs.serverTimestamp(), status: "queued", rank: topRank(state.tasks, Date.now()) };
         const ref = fs.doc(fs.collection(db, "tasks"));
         batch.set(ref, task);
         batch.update(fs.doc(db, "ideas", i.id), { status: "added", added_task: ref.id });

@@ -341,7 +341,7 @@ func TestFirestoreListsAProjectsIdeasOldestFirst(t *testing.T) {
 		t.Fatal(err)
 	}
 	for id, i := range map[string]idea.Idea{
-		"it-ideate-2": {Project: "it-ideas", Lens: "p:invariants", LensName: "Invariants", Title: "Newer", Status: idea.Open, CreatedAt: at.Add(time.Minute)},
+		"it-ideate-2": {Project: "it-ideas", Commit: "c368a11", Lens: "p:invariants", LensName: "Invariants", Title: "Newer", Status: idea.Open, CreatedAt: at.Add(time.Minute)},
 		"it-ideate-1": {Project: "it-ideas", Lens: "reuse", LensName: "Reuse", Title: "Older", Status: idea.Open, CreatedAt: at, Refs: []string{"a.go:1"}},
 		"it-other-1":  {Project: "it-elsewhere", Title: "Other", Status: idea.Open, CreatedAt: at},
 	} {
@@ -356,7 +356,7 @@ func TestFirestoreListsAProjectsIdeasOldestFirst(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got) != 2 || got[0].Title != "Older" || got[0].LensName != "Reuse" || got[0].Status != idea.Dismissed || got[0].Note != "fine" || got[0].Refs[0] != "a.go:1" || got[1].Title != "Newer" || got[1].LensName != "Invariants" {
+	if len(got) != 2 || got[0].Title != "Older" || got[0].Commit != "" || got[0].LensName != "Reuse" || got[0].Status != idea.Dismissed || got[0].Note != "fine" || got[0].Refs[0] != "a.go:1" || got[1].Title != "Newer" || got[1].Commit != "c368a11" || got[1].LensName != "Invariants" {
 		t.Fatalf("ideas = %+v", got)
 	}
 	tasks, err := s.DispatchedTasks(ctx)

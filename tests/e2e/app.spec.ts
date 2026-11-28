@@ -1090,11 +1090,11 @@ test.describe('signed in', () => {
   });
 
   test("a project's ideas wait in its inbox to be added, sent or dismissed", async () => {
-    const idea = (title: string, lens: string, prompt: string, m: number) => ({
-      project: 'knip', task: 'run', lens, title, why: `Why ${title}`, refs: ['app.js:88'], prompt, status: 'open', created_at: new Date(Date.now() - m * 60_000),
+    const idea = (title: string, lens: string, prompt: string, m: number, commit?: string) => ({
+      project: 'knip', task: 'run', ...(commit ? { commit } : {}), lens, title, why: `Why ${title}`, refs: ['app.js:88'], prompt, status: 'open', created_at: new Date(Date.now() - m * 60_000),
     });
     await put(page, 'ideas/run-1', idea('Three confirm patterns', 'experience', 'Unify the confirmations', 3));
-    await put(page, 'ideas/run-2', idea('Two date formatters', 'reuse', 'Merge the formatters', 2));
+    await put(page, 'ideas/run-2', idea('Two date formatters', 'reuse', 'Merge the formatters', 2, 'c368a11'));
     await put(page, 'ideas/run-3', idea('Pair link expiry', 'security', 'Expire the pair link', 1));
     await put(page, 'ideas/gone', { ...idea('Old idea', 'reuse', 'x', 9), status: 'dismissed' });
     await page.goto('/');
@@ -1113,6 +1113,11 @@ test.describe('signed in', () => {
     await expect(formatters).toContainText('Reuse');
     await expect(formatters).toContainText('Why Two date formatters');
     await expect(formatters.locator('code')).toHaveText('app.js:88');
+    await formatters.locator('details.iprompt summary').click();
+    await expect(formatters.locator('details.iprompt .ttext')).toContainText('commit c368a11');
+
+    const wantMerged = 'Merge the formatters\n\nThis task came from an agent investigation on commit c368a11. Check the current codebase first to see if it is still valuable to do; if not, explain why instead of making changes.';
+    const wantExpiry = 'Expire the pair link\n\nThis task came from an agent investigation. Check the current codebase first to see if it is still valuable to do; if not, explain why instead of making changes.';
 
     await formatters.getByRole('button', { name: 'Add task' }).click();
     // The added idea keeps its place, showing where it went, until the result settles.
@@ -1121,7 +1126,7 @@ test.describe('signed in', () => {
     await expect(formatters).toHaveCount(0);
     await expect.poll(async () => (await get(page, 'ideas/run-2')).status.stringValue).toBe('added');
     const added = (await get(page, 'ideas/run-2')).added_task.stringValue;
-    expect((await get(page, `tasks/${added}`)).text.stringValue).toBe('Merge the formatters');
+    expect((await get(page, `tasks/${added}`)).text.stringValue).toBe(wantMerged);
     await expect(sheet.locator('.task:not(.idea) .ttext')).toContainText(['Merge the formatters']);
 
     // A long press adds the idea and sends it when the worker is free.
@@ -1133,7 +1138,7 @@ test.describe('signed in', () => {
     await page.mouse.up();
     await expect.poll(async () => (await list(page, 'commands')).find((c) => c.fields.type.stringValue === 'dispatch')).toBeTruthy();
     const cmd = (await list(page, 'commands')).find((c) => c.fields.type.stringValue === 'dispatch')!;
-    expect(JSON.parse(cmd.fields.payload.stringValue)).toMatchObject({ type: 'dispatch', project: 'knip', text: 'Expire the pair link' });
+    expect(JSON.parse(cmd.fields.payload.stringValue)).toMatchObject({ type: 'dispatch', project: 'knip', text: wantExpiry });
     expect((await get(page, 'ideas/run-3')).status.stringValue).toBe('added');
     await expect(expiry.getByRole('status')).toHaveText('Waiting for the laptop…');
     await put(page, `commands/${cmd.name.split('/').pop()}`, { ...plain(cmd.fields), status: 'done' });
@@ -1155,7 +1160,7 @@ test.describe('signed in', () => {
 
     await page.request.delete(`${FIRESTORE}/${cmd.name.split('/documents/')[1]}`, { headers: admin });
     for (const t of await list(page, 'tasks')) {
-      if (['Merge the formatters', 'Expire the pair link'].includes(t.fields.text.stringValue)) await page.request.delete(`${FIRESTORE}/${t.name.split('/documents/')[1]}`, { headers: admin });
+      if ([wantMerged, wantExpiry].includes(t.fields.text.stringValue)) await page.request.delete(`${FIRESTORE}/${t.name.split('/documents/')[1]}`, { headers: admin });
     }
   });
 

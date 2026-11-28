@@ -527,6 +527,17 @@ export function ideaCount(ideas, project) {
   return openIdeas(ideas, project).length;
 }
 
+// ideaTaskText turns a filed idea into the inbox task text sent to a worker,
+// keeping the idea's own prompt first so single-line previews stay specific.
+export function ideaTaskText(i) {
+  const prompt = String(i?.prompt ?? "").trim();
+  const commit = String(i?.commit ?? "").trim();
+  const note = commit
+    ? `This task came from an agent investigation on commit ${commit}. Check the current codebase first to see if it is still valuable to do; if not, explain why instead of making changes.`
+    : "This task came from an agent investigation. Check the current codebase first to see if it is still valuable to do; if not, explain why instead of making changes.";
+  return prompt ? `${prompt}\n\n${note}` : note;
+}
+
 // The models a worker can switch to, by the quota they draw on. Claude Code
 // resolves each alias to the newest model of its family, so no version is
 // named here. Pips are the budget a task uses, 1 to 5, against the priciest

@@ -76,7 +76,9 @@ func TestFinishedIdeationTaskFilesTheIdeasItsRunReported(t *testing.T) {
 		t.Fatal(err)
 	}
 	later := a.Now().Add(time.Hour)
-	a.Collect.(*fakeCollector).set(session.Snapshot{ID: "k", Title: "knip", Path: "/c/knip", State: session.Idle, Message: &session.Message{At: later},
+	a.Collect.(*fakeCollector).set(session.Snapshot{ID: "k", Title: "knip", Path: "/c/knip", State: session.Idle,
+		Git:     &session.Git{Last: &session.Commit{Hash: "c368a11", At: a.Now().Add(-time.Hour)}},
+		Message: &session.Message{At: later},
 		Ideas: []idea.Draft{
 			{Lens: "reuse", Title: "Two formatters", Why: "w", Refs: []string{"a.js:1"}, Task: "Merge them"},
 			{Lens: "security", Title: "already known", Task: "x"},
@@ -93,7 +95,7 @@ func TestFinishedIdeationTaskFilesTheIdeasItsRunReported(t *testing.T) {
 		t.Fatal("no idea filed")
 	}
 	got := v.(idea.Idea)
-	if got.Project != "knip" || got.Task != "t1" || got.LensName != "Reuse" || got.Title != "Two formatters" || got.Prompt != "Merge them" || got.Status != idea.Open || got.CreatedAt.IsZero() {
+	if got.Project != "knip" || got.Task != "t1" || got.Commit != "c368a11" || got.LensName != "Reuse" || got.Title != "Two formatters" || got.Prompt != "Merge them" || got.Status != idea.Open || got.CreatedAt.IsZero() {
 		t.Fatalf("idea = %+v", got)
 	}
 	if _, ok := mem.Get(store.Ideas, "t1-2"); ok {
@@ -147,7 +149,7 @@ func TestProjectLensesPublishDispatchAndSaveLensNameOnFiledIdeas(t *testing.T) {
 		t.Fatal("no project-lens idea filed")
 	}
 	got := v.(idea.Idea)
-	if got.Lens != "p:invariants" || got.LensName != "Invariants" || got.Title != "Ticker in watcher" {
+	if got.Lens != "p:invariants" || got.LensName != "Invariants" || got.Title != "Ticker in watcher" || got.Commit != "" {
 		t.Fatalf("idea = %+v", got)
 	}
 }
