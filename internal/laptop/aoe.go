@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/maclir/peyk/internal/session"
@@ -47,16 +48,42 @@ func (a Aoe) Sessions(ctx context.Context) ([]AoeSession, error) {
 	if err := json.Unmarshal(out, &all); err != nil {
 		return nil, fmt.Errorf("decode aoe list: %w", err)
 	}
-	var live []AoeSession
+	var wanted []AoeSession
 	for _, s := range all {
 		if s.State != "live" || isKept(s.Title) || !s.runsClaude() && !s.runsAntigravity() {
 			continue
 		}
-		shown, err := a.Show(ctx, s.ID)
-		if err != nil {
-			return nil, err
+		wanted = append(wanted, s)
+	}
+	if len(wanted) == 0 {
+		return nil, nil
+	}
+	live := make([]AoeSession, len(wanted))
+	showCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	var (
+		errOnce  sync.Once
+		firstErr error
+	)
+	runBounded(len(wanted), collectConcurrency, func(i int) {
+		if showCtx.Err() != nil {
+			return
 		}
-		live = append(live, shown)
+		shown, err := a.Show(showCtx, wanted[i].ID)
+		if err != nil {
+			errOnce.Do(func() {
+				firstErr = err
+				cancel()
+			})
+			return
+		}
+		live[i] = shown
+	})
+	if firstErr != nil {
+		return nil, firstErr
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 	return live, nil
 }

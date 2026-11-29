@@ -3,10 +3,12 @@ package laptop
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -427,6 +429,161 @@ func TestCollectorAllSortsByAttention(t *testing.T) {
 	}
 	if !got[0].UpdatedAt.Equal(now) || got[0].Git != nil {
 		t.Fatalf("got %+v", got[0])
+	}
+}
+
+func TestSessionsFansOutShowBoundedAndOrdered(t *testing.T) {
+	const total = collectConcurrency + 4
+	var listItems []string
+	for i := range total {
+		listItems = append(listItems, fmt.Sprintf(`{"id":"s%02d","title":"t%02d","tool":"claude","state":"live","path":"/p/%02d"}`, i, i, i))
+	}
+	listJSON := "[" + strings.Join(listItems, ",") + "]"
+
+	var inFlight, maxInFlight atomic.Int64
+	reachedTwo := make(chan struct{})
+	var signalled atomic.Bool
+
+	run := func(ctx context.Context, _ string, name string, args ...string) ([]byte, error) {
+		if args[2] == "list" {
+			return []byte(listJSON), nil
+		}
+		cur := inFlight.Add(1)
+		defer inFlight.Add(-1)
+		for {
+			prev := maxInFlight.Load()
+			if cur <= prev || maxInFlight.CompareAndSwap(prev, cur) {
+				break
+			}
+		}
+		if cur >= 2 && signalled.CompareAndSwap(false, true) {
+			close(reachedTwo)
+		}
+		select {
+		case <-reachedTwo:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+		id := args[4]
+		return []byte(fmt.Sprintf(`{"id":%q,"title":"title-%s","tool":"claude","state":"live","path":"/p/%s","status":"idle"}`, id, id, id)), nil
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	got, err := Aoe{Profile: "personal", Run: run}.Sessions(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != total {
+		t.Fatalf("len = %d, want %d", len(got), total)
+	}
+	for i, s := range got {
+		wantID := fmt.Sprintf("s%02d", i)
+		if s.ID != wantID {
+			t.Fatalf("got[%d].ID = %q, want %q", i, s.ID, wantID)
+		}
+	}
+	if peak := maxInFlight.Load(); peak < 2 || peak > collectConcurrency {
+		t.Fatalf("peak concurrency = %d, want between 2 and %d", peak, collectConcurrency)
+	}
+}
+
+func TestSessionsPropagatesShowErrorAndCancelsSiblings(t *testing.T) {
+	listJSON := `[
+	  {"id":"slow","title":"slow","tool":"claude","state":"live","path":"/slow"},
+	  {"id":"bad","title":"bad","tool":"claude","state":"live","path":"/bad"}
+	]`
+	wantErr := errors.New("show failed")
+	slowStarted := make(chan struct{})
+	var siblingCanceled atomic.Bool
+
+	run := func(ctx context.Context, _ string, _ string, args ...string) ([]byte, error) {
+		if args[2] == "list" {
+			return []byte(listJSON), nil
+		}
+		switch args[4] {
+		case "slow":
+			close(slowStarted)
+			<-ctx.Done()
+			siblingCanceled.Store(true)
+			return nil, ctx.Err()
+		case "bad":
+			<-slowStarted
+			return nil, wantErr
+		}
+		return nil, errors.New("unexpected id")
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	got, err := Aoe{Profile: "personal", Run: run}.Sessions(ctx)
+	if !errors.Is(err, wantErr) || got != nil {
+		t.Fatalf("got (%+v, %v), want (nil, %v)", got, err, wantErr)
+	}
+	if !siblingCanceled.Load() {
+		t.Fatal("sibling Show call was not canceled when another Show failed")
+	}
+}
+
+func TestCollectorAllFansOutSnapshotsBoundedAndDeterministic(t *testing.T) {
+	const total = collectConcurrency + 4
+	var listItems []string
+	shows := map[string]string{}
+	for i := range total {
+		id := fmt.Sprintf("s%02d", i)
+		// Same state, activity, and title to verify stable ordering matches list order
+		// even when snapshots complete concurrently out of order.
+		listItems = append(listItems, fmt.Sprintf(`{"id":%q,"title":"same","tool":"claude","state":"live","path":"/p/%02d"}`, id, i))
+		shows[id] = fmt.Sprintf(`{"id":%q,"title":"same","tool":"claude","state":"live","path":"/p/%02d","status":"idle"}`, id, i)
+	}
+	aoeRun := fakeAoe("["+strings.Join(listItems, ",")+"]", shows)
+
+	var inFlight, maxInFlight atomic.Int64
+	reachedTwo := make(chan struct{})
+	var signalled atomic.Bool
+
+	run := func(ctx context.Context, dir, name string, args ...string) ([]byte, error) {
+		if name != "git" {
+			return aoeRun(ctx, dir, name, args...)
+		}
+		cur := inFlight.Add(1)
+		defer inFlight.Add(-1)
+		for {
+			prev := maxInFlight.Load()
+			if cur <= prev || maxInFlight.CompareAndSwap(prev, cur) {
+				break
+			}
+		}
+		if cur >= 2 && signalled.CompareAndSwap(false, true) {
+			close(reachedTwo)
+		}
+		select {
+		case <-reachedTwo:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+		return nil, errors.New("not a repository")
+	}
+
+	now := time.Date(2026, 11, 14, 12, 0, 0, 0, time.UTC)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	c := Collector{Aoe: Aoe{Profile: "personal", Run: run}, Run: run, ClaudeDirs: []string{t.TempDir()}, Now: func() time.Time { return now }}
+	got, err := c.All(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != total {
+		t.Fatalf("len = %d, want %d", len(got), total)
+	}
+	for i, snap := range got {
+		wantID := fmt.Sprintf("s%02d", i)
+		if snap.ID != wantID {
+			t.Fatalf("got[%d].ID = %q, want %q", i, snap.ID, wantID)
+		}
+	}
+	if peak := maxInFlight.Load(); peak < 2 || peak > collectConcurrency {
+		t.Fatalf("peak snapshot concurrency = %d, want between 2 and %d", peak, collectConcurrency)
 	}
 }
 

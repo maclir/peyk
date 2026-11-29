@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/maclir/peyk/internal/idea"
@@ -129,16 +131,51 @@ func (Collector) Progress(t session.Transcript) *session.Progress {
 	return Progress(t)
 }
 
+// collectConcurrency bounds concurrent subprocess fan-out across sessions
+// during collection so a large session count does not stampede aoe or git.
+const collectConcurrency = 8
+
+func runBounded(n, limit int, fn func(i int)) {
+	if n <= 0 {
+		return
+	}
+	if n == 1 || limit <= 1 {
+		for i := range n {
+			fn(i)
+		}
+		return
+	}
+	var (
+		wg   sync.WaitGroup
+		next atomic.Int64
+	)
+	workers := min(n, limit)
+	wg.Add(workers)
+	for range workers {
+		go func() {
+			defer wg.Done()
+			for {
+				i := int(next.Add(1) - 1)
+				if i >= n {
+					return
+				}
+				fn(i)
+			}
+		}()
+	}
+	wg.Wait()
+}
+
 // All describes every live Claude Code session in board order.
 func (c Collector) All(ctx context.Context) ([]session.Snapshot, error) {
 	sessions, err := c.Aoe.Sessions(ctx)
 	if err != nil {
 		return nil, err
 	}
-	out := make([]session.Snapshot, 0, len(sessions))
-	for _, s := range sessions {
-		out = append(out, c.Snapshot(ctx, s))
-	}
+	out := make([]session.Snapshot, len(sessions))
+	runBounded(len(sessions), collectConcurrency, func(i int) {
+		out[i] = c.Snapshot(ctx, sessions[i])
+	})
 	slices.SortStableFunc(out, session.Compare)
 	return out, nil
 }
