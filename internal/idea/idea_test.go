@@ -25,6 +25,7 @@ func TestPromptAsksForTheLensesAndListsKnownIdeas(t *testing.T) {
 		"- Three confirm patterns (dismissed: confirm() is fine for unpair)\n",
 		"- Pair link expiry (dismissed)\n",
 		"```peyk-ideas\n[{\"lens\": \"reuse\"",
+		"\"value\": \"1-2 short plain-language sentences",
 		"lens is one of: reuse, experience.",
 	} {
 		if !strings.Contains(got, want) {
@@ -60,12 +61,12 @@ func TestPromptListsOnlyTheNewestKnownIdeas(t *testing.T) {
 }
 
 func TestSplitTakesTheIdeasBlockOutOfTheReply(t *testing.T) {
-	reply := "Found two.\n\n```peyk-ideas\n[{\"lens\":\"reuse\",\"title\":\"Two formatters\",\"why\":\"w\",\"refs\":[\"a.js:1\"],\"task\":\"Merge them\"}]\n```"
+	reply := "Found two.\n\n```peyk-ideas\n[{\"lens\":\"reuse\",\"title\":\"Two formatters\",\"value\":\"Dates stay consistent everywhere.\",\"why\":\"w\",\"refs\":[\"a.js:1\"],\"task\":\"Merge them\"}]\n```"
 	rest, drafts := Split(reply)
 	if rest != "Found two." {
 		t.Errorf("rest = %q", rest)
 	}
-	want := []Draft{{Lens: "reuse", Title: "Two formatters", Why: "w", Refs: []string{"a.js:1"}, Task: "Merge them"}}
+	want := []Draft{{Lens: "reuse", Title: "Two formatters", Value: "Dates stay consistent everywhere.", Why: "w", Refs: []string{"a.js:1"}, Task: "Merge them"}}
 	if !reflect.DeepEqual(drafts, want) {
 		t.Errorf("drafts = %+v", drafts)
 	}
@@ -94,7 +95,7 @@ func TestSplitLeavesAReplyWithoutAReadableBlockWhole(t *testing.T) {
 func TestAcceptKeepsWhatWasAskedForWithinTheLimit(t *testing.T) {
 	ask := Ask{Lenses: []string{"reuse", "security"}, Max: 3}
 	drafts := []Draft{
-		{Lens: "reuse", Title: "  Two\nformatters ", Task: "Merge them", Refs: []string{"a.js:1", " "}},
+		{Lens: "reuse", Title: "  Two\nformatters ", Value: "  Consistent\ndates  everywhere. ", Task: "Merge them", Refs: []string{"a.js:1", " "}},
 		{Lens: "tests", Title: "Not asked for", Task: "x"},
 		{Lens: "reuse", Title: "No task"},
 		{Lens: "security", Title: "already KNOWN", Task: "x"},
@@ -114,16 +115,20 @@ func TestAcceptKeepsWhatWasAskedForWithinTheLimit(t *testing.T) {
 	if want := []string{"Two formatters", "Pair link", "Third"}; !reflect.DeepEqual(titles, want) {
 		t.Fatalf("titles = %q, want %q", titles, want)
 	}
-	if !reflect.DeepEqual(got[0].Refs, []string{"a.js:1"}) || got[0].Prompt != "Merge them" {
+	if !reflect.DeepEqual(got[0].Refs, []string{"a.js:1"}) || got[0].Prompt != "Merge them" || got[0].Value != "Consistent dates everywhere." {
 		t.Fatalf("first = %+v", got[0])
 	}
 }
 
 func TestAcceptClipsLongFields(t *testing.T) {
 	long := strings.Repeat("é", maxTitle+10)
-	got := Accept([]Draft{{Lens: "reuse", Title: long, Task: "x"}}, Ask{Lenses: []string{"reuse"}, Max: 3}, nil)
+	longVal := strings.Repeat("v", maxValue+10)
+	got := Accept([]Draft{{Lens: "reuse", Title: long, Value: longVal, Task: "x"}}, Ask{Lenses: []string{"reuse"}, Max: 3}, nil)
 	if n := len([]rune(got[0].Title)); n != maxTitle {
 		t.Fatalf("title has %d runes", n)
+	}
+	if n := len([]rune(got[0].Value)); n != maxValue {
+		t.Fatalf("value has %d runes", n)
 	}
 	if got[0].LensName != "Reuse" {
 		t.Fatalf("lens_name = %q, want Reuse", got[0].LensName)

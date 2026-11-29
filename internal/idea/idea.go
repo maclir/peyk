@@ -209,10 +209,13 @@ type Idea struct {
 	Lens   string `firestore:"lens"`
 	// LensName keeps the display label the idea was filed under so project
 	// lenses stay readable if .peyk/lenses.md later renames or removes them.
-	LensName string   `firestore:"lens_name,omitempty"`
-	Title    string   `firestore:"title"`
-	Why      string   `firestore:"why"`
-	Refs     []string `firestore:"refs"`
+	LensName string `firestore:"lens_name,omitempty"`
+	Title    string `firestore:"title"`
+	// Value is a concise plain-language blurb of the concrete benefit the idea
+	// brings, shown first on the phone so the owner can decide at a glance.
+	Value string   `firestore:"value,omitempty"`
+	Why   string   `firestore:"why"`
+	Refs  []string `firestore:"refs"`
 	// Prompt is the task text the idea becomes in the inbox.
 	Prompt    string    `firestore:"prompt"`
 	Status    string    `firestore:"status"`
@@ -227,6 +230,7 @@ type Idea struct {
 type Draft struct {
 	Lens  string   `json:"lens"`
 	Title string   `json:"title"`
+	Value string   `json:"value"`
 	Why   string   `json:"why"`
 	Refs  []string `json:"refs"`
 	Task  string   `json:"task"`
@@ -269,8 +273,8 @@ func Prompt(text string, ask Ask, known []Idea, extra ...Lens) (string, error) {
 		}
 	}
 	fmt.Fprintf(&b, "\nEnd your final reply with one fenced code block tagged %s that holds a JSON array with one object per idea, and nothing after it:\n\n```%s\n", Fence, Fence)
-	b.WriteString(`[{"lens": "` + ask.Lenses[0] + `", "title": "One line naming the problem", "why": "What is wrong, where, and why it matters", "refs": ["path/to/file.go:42"], "task": "The instruction a worker gets to make the change"}]`)
-	b.WriteString("\n```\n\nlens is one of: " + strings.Join(ask.Lenses, ", ") + ".")
+	b.WriteString(`[{"lens": "` + ask.Lenses[0] + `", "title": "Short line naming the improvement", "value": "1-2 short plain-language sentences on the concrete value this brings, with no file paths or code details", "why": "What is wrong, where, and why it matters", "refs": ["path/to/file.go:42"], "task": "The instruction a worker gets to make the change"}]`)
+	b.WriteString("\n```\n\nWrite title and value so someone can scan an idea in seconds and decide whether to act; keep value to 1-2 short plain-language sentences focused on concrete benefit, without file paths or code details. lens is one of: " + strings.Join(ask.Lenses, ", ") + ".")
 	return b.String(), nil
 }
 
@@ -307,6 +311,7 @@ func Split(reply string) (string, []Draft) {
 // Field limits keep a document well inside Firestore's and the phone's means.
 const (
 	maxTitle = 200
+	maxValue = 400
 	maxWhy   = 4000
 	maxTask  = 8000
 	maxRefs  = 10
@@ -339,7 +344,7 @@ func Accept(drafts []Draft, ask Ask, known []Idea, extra ...Lens) []Idea {
 			}
 		}
 		l, _ := findLens(d.Lens, extra)
-		out = append(out, Idea{Lens: d.Lens, LensName: l.Name, Title: title, Why: clip(strings.TrimSpace(d.Why), maxWhy), Refs: refs, Prompt: task, Status: Open})
+		out = append(out, Idea{Lens: d.Lens, LensName: l.Name, Title: title, Value: clip(oneLine(d.Value), maxValue), Why: clip(strings.TrimSpace(d.Why), maxWhy), Refs: refs, Prompt: task, Status: Open})
 	}
 	return out
 }

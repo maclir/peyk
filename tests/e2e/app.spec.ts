@@ -1090,11 +1090,14 @@ test.describe('signed in', () => {
   });
 
   test("a project's ideas wait in its inbox to be added, sent or dismissed", async () => {
-    const idea = (title: string, lens: string, prompt: string, m: number, commit?: string) => ({
-      project: 'knip', task: 'run', ...(commit ? { commit } : {}), lens, title, why: `Why ${title}`, refs: ['app.js:88'], prompt, status: 'open', created_at: new Date(Date.now() - m * 60_000),
+    const idea = (title: string, lens: string, prompt: string, m: number, extra: Record<string, unknown> = {}) => ({
+      project: 'knip', task: 'run', lens, title, why: `Why ${title}`, refs: ['app.js:88'], prompt, status: 'open', created_at: new Date(Date.now() - m * 60_000), ...extra,
     });
     await put(page, 'ideas/run-1', idea('Three confirm patterns', 'experience', 'Unify the confirmations', 3));
-    await put(page, 'ideas/run-2', idea('Two date formatters', 'reuse', 'Merge the formatters', 2, 'c368a11'));
+    await put(page, 'ideas/run-2', idea('Two date formatters', 'reuse', 'Merge the formatters', 2, {
+      commit: 'c368a11',
+      value: 'Keeps timestamps consistent across every screen.',
+    }));
     await put(page, 'ideas/run-3', idea('Pair link expiry', 'security', 'Expire the pair link', 1));
     await put(page, 'ideas/gone', { ...idea('Old idea', 'reuse', 'x', 9), status: 'dismissed' });
     await page.goto('/');
@@ -1111,10 +1114,30 @@ test.describe('signed in', () => {
     await expect(sheet.locator('.task.idea .ititle')).toHaveText(['Pair link expiry', 'Two date formatters', 'Three confirm patterns']);
     const formatters = sheet.locator('.task.idea', { hasText: 'Two date formatters' });
     await expect(formatters).toContainText('Reuse');
-    await expect(formatters).toContainText('Why Two date formatters');
-    await expect(formatters.locator('code')).toHaveText('app.js:88');
+    await expect(formatters.locator('.ivalue')).toHaveText('Keeps timestamps consistent across every screen.');
+    await expect(formatters.locator('details.iprompt summary')).toHaveText('Details');
+    await expect(formatters.locator('.iwhy')).toBeHidden();
     await formatters.locator('details.iprompt summary').click();
+    await expect(formatters.locator('.iwhy')).toBeVisible();
+    await expect(formatters.locator('.iwhy')).toHaveText('Why Two date formatters');
+    await expect(formatters.locator('code')).toHaveText('app.js:88');
     await expect(formatters.locator('details.iprompt .ttext')).toContainText('commit c368a11');
+
+    // A live snapshot redrawing the inbox must not close an expanded idea or reopen a closed one.
+    await put(page, 'laptop/version', { commit: 'deadbee', behind: 0 });
+    await expect(page.locator('#laptop')).toHaveAttribute('aria-label', /at deadbee/);
+    await expect(formatters.locator('details.iprompt')).toHaveAttribute('open', '');
+    await expect(formatters.locator('details.iprompt .ttext')).toBeVisible();
+    await formatters.locator('details.iprompt summary').click();
+    await put(page, 'laptop/version', { commit: 'cafebab', behind: 0 });
+    await expect(page.locator('#laptop')).toHaveAttribute('aria-label', /at cafebab/);
+    await expect(formatters.locator('details.iprompt')).not.toHaveAttribute('open', '');
+    await page.request.delete(`${FIRESTORE}/laptop/version`, { headers: admin });
+
+    // An older idea without a value blurb still shows its why and refs directly.
+    const expiry = sheet.locator('.task.idea', { hasText: 'Pair link expiry' });
+    await expect(expiry.locator('.iwhy')).toBeVisible();
+    await expect(expiry.locator('details.iprompt summary')).toHaveText('Task');
 
     const wantMerged = 'Merge the formatters\n\nThis task came from an agent investigation on commit c368a11. Check the current codebase first to see if it is still valuable to do; if not, explain why instead of making changes.';
     const wantExpiry = 'Expire the pair link\n\nThis task came from an agent investigation. Check the current codebase first to see if it is still valuable to do; if not, explain why instead of making changes.';
@@ -1130,7 +1153,6 @@ test.describe('signed in', () => {
     await expect(sheet.locator('.task:not(.idea) .ttext')).toContainText(['Merge the formatters']);
 
     // A long press adds the idea and sends it when the worker is free.
-    const expiry = sheet.locator('.task.idea', { hasText: 'Pair link expiry' });
     const go = expiry.getByRole('button', { name: 'Add task' });
     await go.hover();
     await page.mouse.down();

@@ -554,11 +554,16 @@ button.danger { background: var(--bad); border-color: var(--bad); color: var(--c
 .tag.ideas { background: var(--warn-soft); color: var(--warn); }
 .tag.ideas.proj { background: var(--warn-tray); color: var(--warn); border: 1px solid var(--warn-ring); padding: 1px 8px 1px 4px; }
 .task.idea .ititle { font-weight: 650; }
+.ivalue { font-size: 0.88rem; line-height: 1.45; color: var(--ink); overflow-wrap: anywhere; }
 .iwhy { font-size: 0.88rem; line-height: 1.45; color: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere; }
 .irefs { display: flex; flex-wrap: wrap; gap: 4px; }
 .irefs code { font-size: 0.72rem; overflow-wrap: anywhere; }
 .iprompt summary { font-size: 0.8rem; color: var(--muted); cursor: pointer; }
 .iprompt .ttext { margin-top: 6px; }
+.iprompt .ibody { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
+.iprompt .itask { display: flex; flex-direction: column; gap: 3px; }
+.iprompt .ilabel { font: 600 0.66rem var(--mono); text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+.iprompt .itask .ttext { margin-top: 0; font-size: 0.88rem; }
 form.dismiss { display: flex; align-items: center; gap: 8px; }
 .dnote { flex: 1; min-width: 0; font: inherit; font-size: 0.9rem; padding: 8px 10px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--card); color: var(--ink); }
 

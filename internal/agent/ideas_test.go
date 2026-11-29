@@ -80,7 +80,7 @@ func TestFinishedIdeationTaskFilesTheIdeasItsRunReported(t *testing.T) {
 		Git:     &session.Git{Last: &session.Commit{Hash: "c368a11", At: a.Now().Add(-time.Hour)}},
 		Message: &session.Message{At: later},
 		Ideas: []idea.Draft{
-			{Lens: "reuse", Title: "Two formatters", Why: "w", Refs: []string{"a.js:1"}, Task: "Merge them"},
+			{Lens: "reuse", Title: "Two formatters", Value: "Keeps dates matching across screens.", Why: "w", Refs: []string{"a.js:1"}, Task: "Merge them"},
 			{Lens: "security", Title: "already known", Task: "x"},
 			{Lens: "tests", Title: "Not asked for", Task: "x"},
 		}})
@@ -95,7 +95,7 @@ func TestFinishedIdeationTaskFilesTheIdeasItsRunReported(t *testing.T) {
 		t.Fatal("no idea filed")
 	}
 	got := v.(idea.Idea)
-	if got.Project != "knip" || got.Task != "t1" || got.Commit != "c368a11" || got.LensName != "Reuse" || got.Title != "Two formatters" || got.Prompt != "Merge them" || got.Status != idea.Open || got.CreatedAt.IsZero() {
+	if got.Project != "knip" || got.Task != "t1" || got.Commit != "c368a11" || got.LensName != "Reuse" || got.Title != "Two formatters" || got.Value != "Keeps dates matching across screens." || got.Prompt != "Merge them" || got.Status != idea.Open || got.CreatedAt.IsZero() {
 		t.Fatalf("idea = %+v", got)
 	}
 	if _, ok := mem.Get(store.Ideas, "t1-2"); ok {
