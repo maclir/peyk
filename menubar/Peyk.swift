@@ -7,12 +7,13 @@ let env = ProcessInfo.processInfo.environment
 let agentLabel = "com.peyk.agent"
 let home = FileManager.default.homeDirectoryForCurrentUser
 let healthURL = home.appendingPathComponent(".peyk/agent.json")
+let healthDirURL = healthURL.deletingLastPathComponent()
 let logURL = home.appendingPathComponent(".peyk/agent.log")
 let plistPath = home.appendingPathComponent("Library/LaunchAgents/\(agentLabel).plist").path
 let repo = env["PEYK_REPO"]
 let domain = "gui/\(getuid())"
 
-enum AgentState {
+enum AgentState: Equatable {
     case running, unreachable, starting, crashed, stopped
 
     var word: String {
@@ -156,6 +157,7 @@ func actionsMeter(_ a: Actions?, now: Date) -> Meter? {
 struct Job {
     var loaded = false
     var running = false
+    var pid: Int32?
     var lastExit: Int?
 }
 
@@ -166,23 +168,31 @@ func readJob() -> Job {
     for line in out.split(separator: "\n") {
         let t = line.trimmingCharacters(in: .whitespaces)
         if t == "state = running" { job.running = true }
+        if t.hasPrefix("pid = "), let p = Int32(t.dropFirst("pid = ".count)), p > 0 { job.pid = p }
         if t.hasPrefix("last exit code = ") { job.lastExit = Int(t.dropFirst("last exit code = ".count)) }
     }
     return job
 }
 
-func parseDate(_ s: String) -> Date? {
-    let f = ISO8601DateFormatter()
-    f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-    if let d = f.date(from: s) { return d }
-    f.formatOptions = [.withInternetDateTime]
-    return f.date(from: s)
+private enum DateParser {
+    // Separate immutable formatters avoid reallocating or mutating formatOptions per timestamp.
+    static let fractional: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return f
+    }()
+    static let whole: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime]
+        return f
+    }()
 }
 
-/// The health file names the agent's pid; one left by a killed agent names a
-/// dead process and does not count.
-func readHealth() -> Health? {
-    guard let data = try? Data(contentsOf: healthURL) else { return nil }
+func parseDate(_ s: String) -> Date? {
+    DateParser.fractional.date(from: s) ?? DateParser.whole.date(from: s)
+}
+
+func makeHealthDecoder() -> JSONDecoder {
     let d = JSONDecoder()
     d.dateDecodingStrategy = .custom { decoder in
         let s = try decoder.singleValueContainer().decode(String.self)
@@ -191,8 +201,34 @@ func readHealth() -> Health? {
         }
         return date
     }
-    guard let h = try? d.decode(Health.self, from: data), kill(h.pid, 0) == 0 else { return nil }
-    return h
+    return d
+}
+
+struct FileID: Equatable {
+    let dev: dev_t
+    let ino: UInt64
+}
+
+struct FileStamp: Equatable {
+    let id: FileID
+    let mtimeSec: Int
+    let mtimeNsec: Int
+    let size: off_t
+}
+
+func fileStamp(_ path: String) -> FileStamp? {
+    var st = stat()
+    guard stat(path, &st) == 0 else { return nil }
+    return FileStamp(
+        id: FileID(dev: st.st_dev, ino: st.st_ino),
+        mtimeSec: st.st_mtimespec.tv_sec,
+        mtimeNsec: st.st_mtimespec.tv_nsec,
+        size: st.st_size
+    )
+}
+
+func isAlive(_ pid: Int32) -> Bool {
+    pid > 0 && kill(pid, 0) == 0
 }
 
 func lastLogLine() -> String? {
@@ -205,74 +241,336 @@ func lastLogLine() -> String? {
 }
 
 func ago(_ seconds: TimeInterval) -> String {
-    let s = Int(seconds)
+    let s = max(0, Int(seconds))
     if s < 60 { return "\(s)s" }
     if s < 3600 { return "\(s / 60)m" }
     if s < 86400 { return "\(s / 3600)h \(s % 3600 / 60)m" }
     return "\(s / 86400)d \(s % 86400 / 3600)h"
 }
 
+struct AntigravityMeters: Equatable {
+    var bars: [Meter] = []
+    var lines: [Meter] = []
+}
+
+struct Snapshot: Equatable {
+    var state: AgentState = .starting
+    var detail: [String] = []
+    var claude: [Meter] = []
+    var antigravity = AntigravityMeters()
+    var actions: Meter?
+}
+
+struct IconKey: Equatable {
+    let state: AgentState
+    let claude: [Int]
+    let antigravity: [Int]
+    let actions: Int?
+
+    init(_ s: Snapshot) {
+        state = s.state
+        claude = Array(s.claude.prefix(2).map(\.left))
+        antigravity = Array(s.antigravity.bars.prefix(2).map(\.left))
+        actions = s.actions?.left
+    }
+}
+
+func buildSnapshot(
+    health: Health?,
+    readJob: () -> Job,
+    lastLog: () -> String?,
+    now: Date
+) -> (snapshot: Snapshot, watchPID: Int32?) {
+    if let h = health {
+        let state: AgentState = h.unreachable == nil ? .running : .unreachable
+        var line = "Up \(ago(now.timeIntervalSince(h.startedAt)))"
+        if let r = h.refreshedAt { line += " · refreshed \(ago(now.timeIntervalSince(r))) ago" }
+        var detail = [line, "Watching \(h.workers) worker\(h.workers == 1 ? "" : "s")"]
+        if let e = h.unreachable { detail.insert("Can't reach Firestore: \(e.prefix(80))", at: 0) }
+        let ag = antigravityMeters(h.usage, now: now)
+        let snapshot = Snapshot(
+            state: state,
+            detail: detail,
+            claude: claudeMeters(h.usage, now: now),
+            antigravity: AntigravityMeters(bars: ag.bars, lines: ag.lines),
+            actions: actionsMeter(h.actions, now: now)
+        )
+        return (snapshot, h.pid)
+    }
+
+    let job = readJob()
+    let state: AgentState
+    var detail: [String] = []
+    var watchPID: Int32?
+    switch (job.loaded, job.running) {
+    case (false, _):
+        state = .stopped
+        detail = ["Starts again at login"]
+    case (true, true):
+        state = .starting
+        detail = ["Connecting to Firestore…"]
+        watchPID = job.pid
+    case (true, false):
+        state = (job.lastExit ?? 0) != 0 ? .crashed : .starting
+        if let line = lastLog() { detail = [String(line.prefix(80))] }
+    }
+    return (Snapshot(state: state, detail: detail), watchPID)
+}
+
 final class Model: ObservableObject {
-    @Published var state = AgentState.starting
-    @Published var detail: [String] = []
-    @Published var claude: [Meter] = []
-    @Published var antigravity: (bars: [Meter], lines: [Meter]) = ([], [])
-    @Published var actions: Meter?
+    @Published private(set) var snapshot = Snapshot()
+    private(set) var iconImage: NSImage
     /// The last check's answer: nil until checked, then the version or why
     /// the check failed.
     @Published var version: Version?
     @Published var updateNote: String?
     @Published var updating = false
     let origin = env["PEYK_ORIGIN"].flatMap(URL.init(string:))
-    private var timer: Timer?
+
+    private var iconKey: IconKey
+    private let workQueue = DispatchQueue(label: "com.peyk.menu.refresh", qos: .utility)
+    private let decoder = makeHealthDecoder()
+    private var dirSource: DispatchSourceFileSystemObject?
+    private var fileSource: DispatchSourceFileSystemObject?
+    private var watchedFileID: FileID?
+    private var processSource: DispatchSourceProcess?
+    private var watchedPID: Int32?
+    private var timer: DispatchSourceTimer?
+    private var pendingRefresh: DispatchWorkItem?
+    private var cachedHealthStamp: FileStamp?
+    private var cachedHealth: Health?
+    private var lastSnapshot = Snapshot()
+    private var wakeObserver: NSObjectProtocol?
 
     init() {
-        refresh()
-        timer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in self?.refresh() }
+        let initial = Snapshot()
+        self.snapshot = initial
+        self.iconKey = IconKey(initial)
+        self.iconImage = icon(initial)
+        self.lastSnapshot = initial
+
+        wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didWakeNotification,
+            object: nil,
+            queue: nil
+        ) { [weak self] _ in
+            self?.refresh()
+        }
+
+        workQueue.async { [weak self] in
+            guard let self else { return }
+            self.startTimer()
+            self.refreshNow()
+        }
+    }
+
+    deinit {
+        if let wakeObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver)
+        }
+        timer?.cancel()
+        pendingRefresh?.cancel()
+        dirSource?.cancel()
+        fileSource?.cancel()
+        processSource?.cancel()
     }
 
     func refresh() {
-        DispatchQueue.global(qos: .utility).async {
-            let job = readJob()
-            let health = job.running ? readHealth() : nil
-            let now = Date()
-            var state: AgentState
-            var detail: [String] = []
-            switch (job.loaded, job.running, health) {
-            case (false, _, _):
-                state = .stopped
-                detail = ["Starts again at login"]
-            case (true, true, let h?):
-                state = h.unreachable == nil ? .running : .unreachable
-                var line = "Up \(ago(now.timeIntervalSince(h.startedAt)))"
-                if let r = h.refreshedAt { line += " · refreshed \(ago(now.timeIntervalSince(r))) ago" }
-                detail = [line, "Watching \(h.workers) worker\(h.workers == 1 ? "" : "s")"]
-                if let e = h.unreachable { detail.insert("Can't reach Firestore: \(e.prefix(80))", at: 0) }
-            case (true, true, nil):
-                state = .starting
-                detail = ["Connecting to Firestore…"]
-            case (true, false, _):
-                state = (job.lastExit ?? 0) != 0 ? .crashed : .starting
-                if let line = lastLogLine() { detail = [String(line.prefix(80))] }
+        workQueue.async { [weak self] in
+            self?.scheduleRefreshOnQueue(delay: 0)
+        }
+    }
+
+    /// Coarse fallback for relative uptime/reset labels and startup transitions
+    /// that do not touch agent.json.
+    private func startTimer() {
+        let t = DispatchSource.makeTimerSource(queue: workQueue)
+        t.schedule(deadline: .now() + 60, repeating: .seconds(60), leeway: .seconds(5))
+        t.setEventHandler { [weak self] in
+            self?.refreshNow()
+        }
+        t.resume()
+        timer = t
+    }
+
+    private func scheduleRefreshOnQueue(delay: TimeInterval) {
+        if delay <= 0 {
+            pendingRefresh?.cancel()
+            pendingRefresh = nil
+            refreshNow()
+            return
+        }
+        if pendingRefresh != nil { return }
+        let item = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.pendingRefresh = nil
+            self.refreshNow()
+        }
+        pendingRefresh = item
+        workQueue.asyncAfter(deadline: .now() + delay, execute: item)
+    }
+
+    // WriteHealth replaces agent.json via temp-file rename, so watching the
+    // parent directory catches creation, atomic replacement, and removal.
+    private func syncDirWatch() {
+        guard dirSource == nil else { return }
+        let fd = open(healthDirURL.path, O_EVTONLY)
+        guard fd >= 0 else { return }
+        let src = DispatchSource.makeFileSystemObjectSource(
+            fileDescriptor: fd,
+            eventMask: [.write, .delete, .rename],
+            queue: workQueue
+        )
+        src.setEventHandler { [weak self] in
+            guard let self, let current = self.dirSource else { return }
+            let flags = current.data
+            if flags.contains(.delete) || flags.contains(.rename) {
+                self.stopDirWatch()
             }
-            let claude = claudeMeters(health?.usage, now: now)
-            let antigravity = antigravityMeters(health?.usage, now: now)
-            let actions = actionsMeter(health?.actions, now: now)
-            DispatchQueue.main.async {
-                self.state = state
-                self.detail = detail
-                self.claude = claude
-                self.antigravity = antigravity
-                self.actions = actions
+            self.scheduleRefreshOnQueue(delay: 0.05)
+        }
+        src.setCancelHandler { close(fd) }
+        src.resume()
+        dirSource = src
+    }
+
+    private func stopDirWatch() {
+        dirSource?.cancel()
+        dirSource = nil
+    }
+
+    private func syncFileWatch(currentID: FileID?) {
+        guard let currentID else {
+            stopFileWatch()
+            return
+        }
+        if fileSource != nil && watchedFileID == currentID {
+            return
+        }
+        stopFileWatch()
+        let fd = open(healthURL.path, O_EVTONLY)
+        guard fd >= 0 else { return }
+        var fst = stat()
+        let openedID = fstat(fd, &fst) == 0 ? FileID(dev: fst.st_dev, ino: fst.st_ino) : currentID
+        let src = DispatchSource.makeFileSystemObjectSource(
+            fileDescriptor: fd,
+            eventMask: [.write, .delete, .rename, .extend],
+            queue: workQueue
+        )
+        src.setEventHandler { [weak self] in
+            guard let self, let current = self.fileSource else { return }
+            let flags = current.data
+            if flags.contains(.delete) || flags.contains(.rename) {
+                self.stopFileWatch()
+            }
+            self.scheduleRefreshOnQueue(delay: 0.05)
+        }
+        src.setCancelHandler { close(fd) }
+        src.resume()
+        fileSource = src
+        watchedFileID = openedID
+    }
+
+    private func stopFileWatch() {
+        fileSource?.cancel()
+        fileSource = nil
+        watchedFileID = nil
+    }
+
+    private func syncProcessWatch(pid: Int32?) {
+        guard let pid, pid > 0 else {
+            stopProcessWatch()
+            return
+        }
+        if processSource != nil && watchedPID == pid {
+            return
+        }
+        stopProcessWatch()
+        let src = DispatchSource.makeProcessSource(identifier: pid, eventMask: .exit, queue: workQueue)
+        src.setEventHandler { [weak self] in
+            guard let self else { return }
+            self.stopProcessWatch()
+            self.scheduleRefreshOnQueue(delay: 0.1)
+        }
+        src.resume()
+        processSource = src
+        watchedPID = pid
+        if !isAlive(pid) {
+            stopProcessWatch()
+            scheduleRefreshOnQueue(delay: 0.1)
+        }
+    }
+
+    private func stopProcessWatch() {
+        processSource?.cancel()
+        processSource = nil
+        watchedPID = nil
+    }
+
+    /// The health file names the agent's pid; one left by a killed agent names a
+    /// dead process and does not count.
+    private func readLiveHealth(stamp: FileStamp?) -> Health? {
+        guard let stamp else {
+            cachedHealthStamp = nil
+            cachedHealth = nil
+            return nil
+        }
+        if stamp == cachedHealthStamp {
+            guard let h = cachedHealth, isAlive(h.pid) else {
+                cachedHealth = nil
+                return nil
+            }
+            return h
+        }
+        cachedHealthStamp = stamp
+        guard let data = try? Data(contentsOf: healthURL),
+              let h = try? decoder.decode(Health.self, from: data),
+              isAlive(h.pid) else {
+            cachedHealth = nil
+            return nil
+        }
+        cachedHealth = h
+        return h
+    }
+
+    private func refreshNow() {
+        syncDirWatch()
+        let stamp = fileStamp(healthURL.path)
+        syncFileWatch(currentID: stamp?.id)
+        let health = readLiveHealth(stamp: stamp)
+        let (next, watchPID) = buildSnapshot(
+            health: health,
+            readJob: readJob,
+            lastLog: lastLogLine,
+            now: Date()
+        )
+        syncProcessWatch(pid: watchPID)
+        guard next != lastSnapshot else { return }
+        lastSnapshot = next
+        DispatchQueue.main.async { [weak self] in
+            self?.apply(next)
+        }
+    }
+
+    private func apply(_ next: Snapshot) {
+        let key = IconKey(next)
+        if key != iconKey {
+            iconKey = key
+            iconImage = icon(next)
+        } else {
+            let desc = iconAccessibilityDescription(next)
+            if iconImage.accessibilityDescription != desc {
+                iconImage.accessibilityDescription = desc
             }
         }
+        snapshot = next
     }
 
     func act(_ args: String...) {
         DispatchQueue.global(qos: .userInitiated).async {
             let (status, out) = launchctl(args)
             if status != 0 { NSLog("launchctl %@: %@", args.joined(separator: " "), out) }
-            DispatchQueue.main.async { self.refresh() }
+            self.refresh()
         }
     }
 
@@ -314,7 +612,7 @@ final class Model: ObservableObject {
         DispatchQueue.global(qos: .userInitiated).async {
             let (status, out) = peyk("restart")
             if status != 0 { NSLog("peyk restart: %@", String(decoding: out, as: UTF8.self)) }
-            DispatchQueue.main.async { self.refresh() }
+            self.refresh()
         }
     }
 }
@@ -332,13 +630,22 @@ func launchctl(_ args: [String]) -> (status: Int32, output: String) {
     return (p.terminationStatus, String(decoding: data, as: UTF8.self))
 }
 
+func iconAccessibilityDescription(_ snapshot: Snapshot) -> String {
+    let meters = snapshot.claude + snapshot.antigravity.bars + (snapshot.actions.map { [$0] } ?? [])
+    return (["Peyk agent \(snapshot.state.word)"] + meters.map(\.line)).joined(separator: "; ")
+}
+
 /// The Peyk mark, then the phone header's quota bars in one column: Claude
 /// Code's two windows, Antigravity's two, and the month's Actions minutes,
 /// each group set apart. Each bar fills with what is used. It is a template
 /// image so macOS tints it for the menu bar, which leaves no amber or red:
 /// a quota running low shows by its bar thinning, as on the phone, to half
 /// under 10% left and to a hairline once nothing is.
-func icon(_ state: AgentState, claude: [Meter], antigravity: [Meter], actions: Meter?) -> NSImage {
+func icon(_ snapshot: Snapshot) -> NSImage {
+    let state = snapshot.state
+    let claude = snapshot.claude
+    let antigravity = snapshot.antigravity.bars
+    let actions = snapshot.actions
     let slots: [(y: CGFloat, meter: Meter?)] = [
         (1, claude.first), (4, claude.dropFirst().first),
         (8, antigravity.first), (11, antigravity.dropFirst().first),
@@ -410,8 +717,7 @@ func icon(_ state: AgentState, claude: [Meter], antigravity: [Meter], actions: M
         return true
     }
     image.isTemplate = true
-    image.accessibilityDescription = (["Peyk agent \(state.word)"] + (claude + antigravity + (actions.map { [$0] } ?? [])).map(\.line))
-        .joined(separator: "; ")
+    image.accessibilityDescription = iconAccessibilityDescription(snapshot)
     return image
 }
 
@@ -427,23 +733,24 @@ struct PeykMenu: App {
     @StateObject private var model = Model()
 
     var body: some Scene {
-        MenuBarExtra {
-            Text("Peyk agent — \(model.state.word)")
-            ForEach(model.detail, id: \.self) { Text($0) }
-            if !model.claude.isEmpty || !model.antigravity.lines.isEmpty || model.actions != nil {
+        let s = model.snapshot
+        return MenuBarExtra {
+            Text("Peyk agent — \(s.state.word)")
+            ForEach(s.detail, id: \.self) { Text($0) }
+            if !s.claude.isEmpty || !s.antigravity.lines.isEmpty || s.actions != nil {
                 Divider()
-                ForEach(model.claude, id: \.self) { m in
+                ForEach(s.claude, id: \.self) { m in
                     Button(m.line) { NSWorkspace.shared.open(URL(string: "https://claude.ai/settings/usage")!) }
                 }
-                ForEach(model.antigravity.lines, id: \.self) { m in
+                ForEach(s.antigravity.lines, id: \.self) { m in
                     Button(m.line) { NSWorkspace.shared.open(URL(string: "https://antigravity.google/docs/cli/commands/usage")!) }
                 }
-                if let m = model.actions {
+                if let m = s.actions {
                     Button(m.line) { NSWorkspace.shared.open(URL(string: "https://github.com/settings/billing")!) }
                 }
             }
             Divider()
-            if model.state == .stopped {
+            if s.state == .stopped {
                 Button("Start") { model.start() }
             } else {
                 Button("Restart") { model.restart() }.keyboardShortcut("r")
@@ -467,7 +774,7 @@ struct PeykMenu: App {
             Divider()
             Button("Quit menu bar app") { NSApp.terminate(nil) }.keyboardShortcut("q")
         } label: {
-            Image(nsImage: icon(model.state, claude: model.claude, antigravity: model.antigravity.bars, actions: model.actions))
+            Image(nsImage: model.iconImage)
         }
         .menuBarExtraStyle(.menu)
     }
