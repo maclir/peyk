@@ -206,7 +206,10 @@ type Idea struct {
 	// Commit is HEAD when the ideation run finished, so a task created from
 	// the idea later can name the commit it was based on.
 	Commit string `firestore:"commit,omitempty"`
-	Lens   string `firestore:"lens"`
+	// ConversationID is the transcript that produced this idea, so discussing
+	// it right after ideation can reuse that conversation without clearing.
+	ConversationID string `firestore:"conversation_id,omitempty"`
+	Lens           string `firestore:"lens"`
 	// LensName keeps the display label the idea was filed under so project
 	// lenses stay readable if .peyk/lenses.md later renames or removes them.
 	LensName string `firestore:"lens_name,omitempty"`
@@ -224,6 +227,22 @@ type Idea struct {
 	Note string `firestore:"note,omitempty"`
 	// AddedTask is the inbox task the idea became.
 	AddedTask string `firestore:"added_task,omitempty"`
+	// Discussing is true while a worker conversation is actively reviewing or
+	// refining this idea. Kept top-level so Firestore queries active
+	// discussions with a single-field index.
+	Discussing bool        `firestore:"discussing,omitempty"`
+	Discussion *Discussion `firestore:"discussion,omitempty"`
+}
+
+// Discussion links an open idea to the worker conversation reviewing it.
+type Discussion struct {
+	SessionID      string `firestore:"session_id" json:"session_id"`
+	ConversationID string `firestore:"conversation_id,omitempty" json:"conversation_id,omitempty"`
+	// After and AppliedAt record the newest reply already applied (or present
+	// when the discussion began), so an older reply never overwrites the idea.
+	After     string    `firestore:"after,omitempty" json:"after,omitempty"`
+	StartedAt time.Time `firestore:"started_at" json:"started_at"`
+	AppliedAt time.Time `firestore:"applied_at,omitempty" json:"applied_at,omitempty"`
 }
 
 // Draft is one idea as a run reports it.
@@ -347,6 +366,86 @@ func Accept(drafts []Draft, ask Ask, known []Idea, extra ...Lens) []Idea {
 		out = append(out, Idea{Lens: d.Lens, LensName: l.Name, Title: title, Value: clip(oneLine(d.Value), maxValue), Why: clip(strings.TrimSpace(d.Why), maxWhy), Refs: refs, Prompt: task, Status: Open})
 	}
 	return out
+}
+
+// DiscussPrompt builds the prompt that starts or steers a discussion about an
+// open idea before it is added to the inbox.
+func DiscussPrompt(i Idea, note string) string {
+	var b strings.Builder
+	b.WriteString("Let's discuss this improvement idea before deciding whether to add it to the inbox. This is a discussion only — do not edit, test, or commit anything.\n\n")
+	fmt.Fprintf(&b, "Title: %s\n", i.Title)
+	if name := i.LensName; name != "" {
+		fmt.Fprintf(&b, "Lens: %s (%s)\n", name, i.Lens)
+	} else if i.Lens != "" {
+		fmt.Fprintf(&b, "Lens: %s\n", i.Lens)
+	}
+	if i.Value != "" {
+		fmt.Fprintf(&b, "Value: %s\n", i.Value)
+	}
+	if i.Why != "" {
+		fmt.Fprintf(&b, "Why: %s\n", i.Why)
+	}
+	if len(i.Refs) > 0 {
+		fmt.Fprintf(&b, "Refs: %s\n", strings.Join(i.Refs, ", "))
+	}
+	if i.Commit != "" {
+		fmt.Fprintf(&b, "Commit: %s\n", i.Commit)
+	}
+	if i.Prompt != "" {
+		fmt.Fprintf(&b, "Task: %s\n", i.Prompt)
+	}
+	if q := strings.TrimSpace(note); q != "" {
+		fmt.Fprintf(&b, "\n%s\n", q)
+	} else {
+		b.WriteString("\nBriefly explain this idea, its trade-offs, and any open questions so I can decide whether to refine it, add it to the inbox, or dismiss it.\n")
+	}
+	lens := i.Lens
+	if lens == "" {
+		lens = "features"
+	}
+	fmt.Fprintf(&b, "\nRead the current codebase as needed to answer accurately. Whenever feedback changes or refines the idea, end your reply with one fenced code block tagged %s holding a JSON array with the single updated idea object, and nothing after it:\n\n```%s\n", Fence, Fence)
+	b.WriteString(`[{"lens": "` + lens + `", "title": "Short line naming the improvement", "value": "1-2 short plain-language sentences on the concrete value this brings, with no file paths or code details", "why": "What is wrong, where, and why it matters", "refs": ["path/to/file.go:42"], "task": "The instruction a worker gets to make the change"}]`)
+	b.WriteString("\n```\n\nIf you are only answering a question and the idea itself has not changed, omit the " + Fence + " block.")
+	return b.String()
+}
+
+// ApplyDraft merges the first non-empty draft from a discussion reply into cur,
+// keeping cur's lens and any fields the draft omitted.
+func ApplyDraft(cur Idea, drafts []Draft) (Idea, bool) {
+	if len(drafts) == 0 {
+		return cur, false
+	}
+	d := drafts[0]
+	title := clip(oneLine(d.Title), maxTitle)
+	value := clip(oneLine(d.Value), maxValue)
+	why := clip(strings.TrimSpace(d.Why), maxWhy)
+	task := clip(strings.TrimSpace(d.Task), maxTask)
+	if title == "" && value == "" && why == "" && task == "" && d.Refs == nil {
+		return cur, false
+	}
+	out := cur
+	if title != "" {
+		out.Title = title
+	}
+	if value != "" {
+		out.Value = value
+	}
+	if why != "" {
+		out.Why = why
+	}
+	if task != "" {
+		out.Prompt = task
+	}
+	if d.Refs != nil {
+		refs := []string{}
+		for _, r := range d.Refs {
+			if r = clip(oneLine(r), maxRef); r != "" && len(refs) < maxRefs {
+				refs = append(refs, r)
+			}
+		}
+		out.Refs = refs
+	}
+	return out, true
 }
 
 func key(title string) string { return strings.ToLower(oneLine(title)) }

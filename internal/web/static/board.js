@@ -527,6 +527,23 @@ export function ideaCount(ideas, project) {
   return openIdeas(ideas, project).length;
 }
 
+// activeIdeaDiscussion returns the open idea a worker's current conversation
+// is actively discussing, or null when none matches.
+export function activeIdeaDiscussion(ideas, s) {
+  if (!s) return null;
+  return ideas.find((i) => i.status === "open" && i.discussing && i.discussion?.session_id === s.id
+    && (!i.discussion.conversation_id || !s.conversation || i.discussion.conversation_id === s.conversation)) || null;
+}
+
+// ideaDiscussionSession returns the live session currently discussing idea i.
+export function ideaDiscussionSession(i, sessions) {
+  if (!i?.discussing || !i.discussion?.session_id) return null;
+  const s = sessions instanceof Map ? sessions.get(i.discussion.session_id) : sessions?.find((x) => x.id === i.discussion.session_id);
+  if (!s) return null;
+  if (i.discussion.conversation_id && s.conversation && i.discussion.conversation_id !== s.conversation) return null;
+  return s;
+}
+
 // ideaTaskText turns a filed idea into the inbox task text sent to a worker,
 // keeping the idea's own prompt first so single-line previews stay specific.
 export function ideaTaskText(i) {

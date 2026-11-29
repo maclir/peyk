@@ -210,3 +210,72 @@ func TestPromptAndAcceptSupportProjectLensesAndSaveLensName(t *testing.T) {
 		t.Fatalf("accepted = %+v", accepted)
 	}
 }
+
+func TestDiscussPromptIncludesIdeaAndNote(t *testing.T) {
+	i := Idea{
+		Lens:     "reuse",
+		LensName: "Reuse",
+		Title:    "Two date formatters",
+		Value:    "Keeps timestamps consistent across screens.",
+		Why:      "Two helpers drift in formatting.",
+		Refs:     []string{"board.js:67", "app.js:430"},
+		Commit:   "c368a11",
+		Prompt:   "Merge the two date formatters.",
+	}
+	withNote := DiscussPrompt(i, "Does this affect offline mode?")
+	for _, want := range []string{
+		"do not edit, test, or commit anything",
+		"Title: Two date formatters",
+		"Lens: Reuse (reuse)",
+		"Value: Keeps timestamps consistent across screens.",
+		"Refs: board.js:67, app.js:430",
+		"Commit: c368a11",
+		"Task: Merge the two date formatters.",
+		"Does this affect offline mode?",
+		"```peyk-ideas",
+	} {
+		if !strings.Contains(withNote, want) {
+			t.Errorf("DiscussPrompt(with note) lacks %q:\n%s", want, withNote)
+		}
+	}
+	noNote := DiscussPrompt(i, "   ")
+	if !strings.Contains(noNote, "Briefly explain this idea, its trade-offs") {
+		t.Errorf("DiscussPrompt(empty note) lacks default prompt:\n%s", noNote)
+	}
+}
+
+func TestApplyDraftMergesUpdatedFieldsAndKeepsLens(t *testing.T) {
+	cur := Idea{
+		Project:  "knip",
+		Lens:     "reuse",
+		LensName: "Reuse",
+		Title:    "Two date formatters",
+		Value:    "Old value.",
+		Why:      "Old why.",
+		Refs:     []string{"a.js:1"},
+		Prompt:   "Old task.",
+		Status:   Open,
+	}
+	if _, ok := ApplyDraft(cur, nil); ok {
+		t.Fatal("empty drafts should not apply")
+	}
+	if _, ok := ApplyDraft(cur, []Draft{{}}); ok {
+		t.Fatal("blank draft should not apply")
+	}
+	got, ok := ApplyDraft(cur, []Draft{{
+		Lens:  "security",
+		Title: "  One shared\nformatter  ",
+		Value: "  Keeps dates identical.\n",
+		Refs:  []string{"board.js:10", "  "},
+		Task:  "Unify on board.js helper.",
+	}})
+	if !ok {
+		t.Fatal("expected draft to apply")
+	}
+	if got.Lens != "reuse" || got.LensName != "Reuse" {
+		t.Fatalf("lens changed: %+v", got)
+	}
+	if got.Title != "One shared formatter" || got.Value != "Keeps dates identical." || got.Why != "Old why." || got.Prompt != "Unify on board.js helper." || !reflect.DeepEqual(got.Refs, []string{"board.js:10"}) {
+		t.Fatalf("updated = %+v", got)
+	}
+}

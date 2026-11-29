@@ -26,9 +26,12 @@ import (
 
 const (
 	Dispatch = "dispatch"
-	Reply    = "reply"
-	Stop     = "stop"
-	Clear    = "clear"
+	// Discuss starts or continues a worker conversation about an open idea so
+	// the owner can ask questions or refine it before adding it to the inbox.
+	Discuss = "discuss"
+	Reply   = "reply"
+	Stop    = "stop"
+	Clear   = "clear"
 	// Start launches a stopped session; Restart relaunches a running one on
 	// the same conversation, as aoe's restart does.
 	Start   = "start"
@@ -94,7 +97,9 @@ type Payload struct {
 	Session string `json:"session,omitempty"`
 	Project string `json:"project,omitempty"`
 	Task    string `json:"task,omitempty"`
-	Text    string `json:"text,omitempty"`
+	// Idea names the open idea document a discuss command reviews.
+	Idea string `json:"idea,omitempty"`
+	Text string `json:"text,omitempty"`
 	// Question is the tool call id of the dialog an answer is for, so an
 	// answer cannot land on a later question.
 	Question string `json:"question,omitempty"`

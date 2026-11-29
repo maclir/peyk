@@ -359,6 +359,23 @@ func TestFirestoreListsAProjectsIdeasOldestFirst(t *testing.T) {
 	if len(got) != 2 || got[0].Title != "Older" || got[0].Value != "" || got[0].Commit != "" || got[0].LensName != "Reuse" || got[0].Status != idea.Dismissed || got[0].Note != "fine" || got[0].Refs[0] != "a.go:1" || got[1].Title != "Newer" || got[1].Value != "Cuts background wakeups." || got[1].Commit != "c368a11" || got[1].LensName != "Invariants" {
 		t.Fatalf("ideas = %+v", got)
 	}
+	if err := s.Update(ctx, Ideas, "it-ideate-2", map[string]any{
+		"discussing": true,
+		"discussion": &idea.Discussion{SessionID: "s1", ConversationID: "c1", StartedAt: at, AppliedAt: at},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	one, found, err := s.Idea(ctx, "it-ideate-2")
+	if err != nil || !found || !one.Discussing || one.Discussion == nil || one.Discussion.SessionID != "s1" {
+		t.Fatalf("Idea = %+v, found=%v, err=%v", one, found, err)
+	}
+	if _, found, err := s.Idea(ctx, "it-missing"); err != nil || found {
+		t.Fatalf("missing Idea: found=%v err=%v", found, err)
+	}
+	discussed, err := s.DiscussedIdeas(ctx)
+	if err != nil || len(discussed) != 1 || discussed["it-ideate-2"].Title != "Newer" {
+		t.Fatalf("DiscussedIdeas = %+v, err=%v", discussed, err)
+	}
 	tasks, err := s.DispatchedTasks(ctx)
 	if err != nil {
 		t.Fatal(err)

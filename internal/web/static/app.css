@@ -566,6 +566,12 @@ button.danger { background: var(--bad); border-color: var(--bad); color: var(--c
 .iprompt .itask .ttext { margin-top: 0; font-size: 0.88rem; }
 form.dismiss { display: flex; align-items: center; gap: 8px; }
 .dnote { flex: 1; min-width: 0; font: inherit; font-size: 0.9rem; padding: 8px 10px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--card); color: var(--ink); }
+.task.idea.discussing, .task.idea.banner { border-color: var(--warn-ring); background: var(--card); }
+.task.idea.banner { background: var(--warn-tray); }
+.chipbtn.discuss { display: inline-flex; align-items: center; gap: 5px; height: 34px; padding: 0 11px; border-radius: 999px; border: 1px solid var(--warn-ring); background: var(--warn-soft); color: var(--warn); font-size: 0.8rem; font-weight: 600; }
+.chipbtn.discuss .ico svg { width: 15px; height: 15px; display: block; }
+button.discussbtn.active { background: var(--warn-soft); color: var(--warn); }
+button.discussbtn:disabled { opacity: 0.35; }
 
 /* A laptop-wide window: the header stays at the top and the three columns
    scroll independently below it so scrolling one never moves or clips another. */

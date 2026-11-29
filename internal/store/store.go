@@ -176,9 +176,11 @@ type HeldReader interface {
 	HeldReplies(ctx context.Context) (map[string]command.Command, error)
 }
 
-// IdeaReader finds a project's ideas, as the phone last left them.
+// IdeaReader reads stored ideas, as the phone and agent last left them.
 type IdeaReader interface {
 	Ideas(ctx context.Context, project string) ([]idea.Idea, error)
+	Idea(ctx context.Context, id string) (idea.Idea, bool, error)
+	DiscussedIdeas(ctx context.Context) (map[string]idea.Idea, error)
 }
 
 // TaskReader finds tasks the agent is waiting on.

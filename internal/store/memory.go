@@ -207,20 +207,52 @@ func (m *Memory) HeldReplies(context.Context) (map[string]command.Command, error
 	return out, nil
 }
 
+func applyIdeaUpdate(i idea.Idea, u map[string]any) idea.Idea {
+	if st, ok := u["status"].(string); ok {
+		i.Status = st
+	}
+	if n, ok := u["note"].(string); ok {
+		i.Note = n
+	}
+	if title, ok := u["title"].(string); ok {
+		i.Title = title
+	}
+	if val, ok := u["value"].(string); ok {
+		i.Value = val
+	}
+	if why, ok := u["why"].(string); ok {
+		i.Why = why
+	}
+	if refs, ok := u["refs"].([]string); ok {
+		i.Refs = refs
+	}
+	if prompt, ok := u["prompt"].(string); ok {
+		i.Prompt = prompt
+	}
+	if commit, ok := u["commit"].(string); ok {
+		i.Commit = commit
+	}
+	if disc, ok := u["discussing"].(bool); ok {
+		i.Discussing = disc
+	}
+	if raw, exists := u["discussion"]; exists {
+		if d, ok := raw.(*idea.Discussion); ok && d != nil {
+			cp := *d
+			i.Discussion = &cp
+		} else {
+			i.Discussion = nil
+		}
+	}
+	return i
+}
+
 // Ideas applies Update's changes to stored ideas, as Firestore would.
 func (m *Memory) Ideas(_ context.Context, project string) ([]idea.Idea, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	var out []idea.Idea
 	for id, v := range m.docs[Ideas] {
-		i := v.(idea.Idea)
-		u := m.updates[Ideas][id]
-		if st, ok := u["status"].(string); ok {
-			i.Status = st
-		}
-		if n, ok := u["note"].(string); ok {
-			i.Note = n
-		}
+		i := applyIdeaUpdate(v.(idea.Idea), m.updates[Ideas][id])
 		if i.Project == project {
 			out = append(out, i)
 		}
@@ -231,6 +263,29 @@ func (m *Memory) Ideas(_ context.Context, project string) ([]idea.Idea, error) {
 		}
 		return out[a].Title < out[b].Title
 	})
+	return out, nil
+}
+
+func (m *Memory) Idea(_ context.Context, id string) (idea.Idea, bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	v, ok := m.docs[Ideas][id]
+	if !ok {
+		return idea.Idea{}, false, nil
+	}
+	return applyIdeaUpdate(v.(idea.Idea), m.updates[Ideas][id]), true, nil
+}
+
+func (m *Memory) DiscussedIdeas(context.Context) (map[string]idea.Idea, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := map[string]idea.Idea{}
+	for id, v := range m.docs[Ideas] {
+		i := applyIdeaUpdate(v.(idea.Idea), m.updates[Ideas][id])
+		if i.Discussing {
+			out[id] = i
+		}
+	}
 	return out, nil
 }
 

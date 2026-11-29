@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 // @ts-expect-error plain browser modules without type declarations
 import { renderMarkdown } from '../../internal/web/static/markdown.js';
 // @ts-expect-error plain browser modules without type declarations
-import { STALE_AFTER_MS, ago, answerText, cardProgress, ciStatus, actionsLeft, hasProgress, laptopOnline, mergeReply, progressLine, pushLabel, quickAction, replyFields, shareSessions, sortSessions, tags, toolAction, nextPrototype, usageLeft, antigravityLeft, tightest, quotaState, MODEL_POOLS, modelFamily, modelName, antigravityPools, modelBase, modelVersions, sessionModel, modelSwitchState, onDefaultBranch, waitingReplies, LENSES, DEFAULT_IDEATE, isProjectLens, ideateText, toggleLens, pruneProjectLenses, openIdeas, ideaCount, ideaTaskText, lensName } from '../../internal/web/static/board.js';
+import { STALE_AFTER_MS, ago, answerText, cardProgress, ciStatus, actionsLeft, hasProgress, laptopOnline, mergeReply, progressLine, pushLabel, quickAction, replyFields, shareSessions, sortSessions, tags, toolAction, nextPrototype, usageLeft, antigravityLeft, tightest, quotaState, MODEL_POOLS, modelFamily, modelName, antigravityPools, modelBase, modelVersions, sessionModel, modelSwitchState, onDefaultBranch, waitingReplies, LENSES, DEFAULT_IDEATE, isProjectLens, ideateText, toggleLens, pruneProjectLenses, openIdeas, ideaCount, ideaTaskText, lensName, activeIdeaDiscussion, ideaDiscussionSession } from '../../internal/web/static/board.js';
 
 describe('renderMarkdown', () => {
   it('escapes markup in replies', () => {
@@ -586,6 +586,19 @@ describe('ideas', () => {
     expect(ideaTaskText({ prompt: 'Expire the pair link' })).toBe(
       'Expire the pair link\n\nThis task came from an agent investigation. Check the current codebase first to see if it is still valuable to do; if not, explain why instead of making changes.',
     );
+  });
+
+  it('matches an open idea actively discussed on a worker conversation', () => {
+    const s = { id: 'k', conversation: 'c1' };
+    const ideas = [
+      { id: 'a', status: 'added', discussing: true, discussion: { session_id: 'k', conversation_id: 'c1' } },
+      { id: 'b', status: 'open', discussing: true, discussion: { session_id: 'k', conversation_id: 'c1' } },
+      { id: 'c', status: 'open', discussing: true, discussion: { session_id: 'k', conversation_id: 'old' } },
+    ];
+    expect(activeIdeaDiscussion(ideas, s)?.id).toBe('b');
+    expect(activeIdeaDiscussion(ideas, { id: 'k', conversation: 'other' })).toBeNull();
+    expect(ideaDiscussionSession(ideas[1], new Map([['k', s]]))).toBe(s);
+    expect(ideaDiscussionSession(ideas[2], new Map([['k', s]]))).toBeNull();
   });
 });
 

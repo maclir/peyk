@@ -174,3 +174,128 @@ func TestFinishedOrdinaryTaskFilesNoIdeas(t *testing.T) {
 		t.Fatalf("ideas = %v", ids)
 	}
 }
+
+func TestDiscussIdeaReusesIdeationConversationAndUpdatesInPlace(t *testing.T) {
+	ctx := context.Background()
+	ph := newPhone(t)
+	a, mem, acts := commandAgent(t, ph)
+	fc := a.Collect.(*fakeCollector)
+	start := a.Now()
+
+	// File an idea from an ideation run on conversation c-ideate.
+	ask := &idea.Ask{Lenses: []string{"reuse"}, Max: 3}
+	_ = mem.Put(ctx, store.Tasks, "t1", store.Task{Project: "knip", Text: "x", Status: store.TaskQueued, Ideate: ask})
+	if err := a.execute(ctx, ph.command("c0", command.Payload{Type: command.Dispatch, Project: "knip", Task: "t1", Text: "x", Ideate: ask}, start)); err != nil {
+		t.Fatal(err)
+	}
+	ideateAt := start.Add(time.Minute)
+	fc.set(session.Snapshot{
+		ID: "k", Title: "knip", Path: "/c/knip", State: session.Idle,
+		Transcript: session.Transcript{ID: "c-ideate"},
+		Message:    &session.Message{ID: "m-ideate", At: ideateAt},
+		Ideas:      []idea.Draft{{Lens: "reuse", Title: "Two formatters", Value: "Old value", Why: "Old why", Refs: []string{"a.js:1"}, Task: "Old task"}},
+	})
+	if err := a.Refresh(ctx); err != nil {
+		t.Fatal(err)
+	}
+	acts.calls = nil
+
+	// Discuss while still on c-ideate: must reuse conversation without clearing.
+	discussAt := ideateAt.Add(time.Minute)
+	a.Now = func() time.Time { return discussAt }
+	if err := a.execute(ctx, ph.command("c1", command.Payload{Type: command.Discuss, Project: "knip", Idea: "t1-1", Text: "Scope this to mobile only"}, discussAt)); err != nil {
+		t.Fatal(err)
+	}
+	if res := mem.Updated(store.Commands, "c1"); res["status"] != command.Done {
+		t.Fatalf("discuss result = %v", res)
+	}
+	sent := strings.Join(acts.calls, "|")
+	if strings.Contains(sent, "clear ") {
+		t.Fatalf("expected to reuse ideation conversation, got calls: %s", sent)
+	}
+	if !strings.Contains(sent, "Title: Two formatters") || !strings.Contains(sent, "Scope this to mobile only") {
+		t.Fatalf("unexpected discuss prompt: %s", sent)
+	}
+
+	// Refresh before any new reply arrives must not re-apply the old ideation draft.
+	if err := a.Refresh(ctx); err != nil {
+		t.Fatal(err)
+	}
+	got, _, _ := mem.Idea(ctx, "t1-1")
+	if !got.Discussing || got.Discussion == nil || got.Discussion.ConversationID != "c-ideate" || got.Value != "Old value" {
+		t.Fatalf("after start = %+v", got)
+	}
+
+	// Turn 1: worker answers a question without changing the idea.
+	fc.set(session.Snapshot{
+		ID: "k", Title: "knip", Path: "/c/knip", State: session.Idle,
+		Transcript: session.Transcript{ID: "c-ideate"},
+		Message:    &session.Message{ID: "m-1", At: discussAt.Add(time.Minute), Text: "Here are the trade-offs."},
+	})
+	if err := a.Refresh(ctx); err != nil {
+		t.Fatal(err)
+	}
+	got, _, _ = mem.Idea(ctx, "t1-1")
+	if !got.Discussing || got.Value != "Old value" {
+		t.Fatalf("after Q&A turn = %+v", got)
+	}
+
+	// Turn 2: worker emits a revised peyk-ideas block -> idea updates in place.
+	fc.set(session.Snapshot{
+		ID: "k", Title: "knip", Path: "/c/knip", State: session.Idle,
+		Transcript: session.Transcript{ID: "c-ideate"},
+		Git:        &session.Git{Last: &session.Commit{Hash: "abc1234", At: discussAt}},
+		Message:    &session.Message{ID: "m-2", At: discussAt.Add(2 * time.Minute)},
+		Ideas:      []idea.Draft{{Lens: "reuse", Title: "Mobile date formatter", Value: "Fixes date drift on mobile.", Why: "Updated why", Refs: []string{"mobile.js:9"}, Task: "Merge mobile formatters"}},
+	})
+	if err := a.Refresh(ctx); err != nil {
+		t.Fatal(err)
+	}
+	got, _, _ = mem.Idea(ctx, "t1-1")
+	if !got.Discussing || got.Title != "Mobile date formatter" || got.Value != "Fixes date drift on mobile." || got.Prompt != "Merge mobile formatters" || got.Commit != "abc1234" || got.Status != idea.Open {
+		t.Fatalf("after update turn = %+v", got)
+	}
+
+	// Moving the worker to another conversation ends the active discussion.
+	fc.set(session.Snapshot{
+		ID: "k", Title: "knip", Path: "/c/knip", State: session.Idle,
+		Transcript: session.Transcript{ID: "c-other"},
+	})
+	if err := a.Refresh(ctx); err != nil {
+		t.Fatal(err)
+	}
+	got, _, _ = mem.Idea(ctx, "t1-1")
+	if got.Discussing || got.Discussion != nil {
+		t.Fatalf("expected discussion cleared, got %+v", got)
+	}
+}
+
+func TestDiscussIdeaClearsUnrelatedConversationAndRefusesClosedOrBusy(t *testing.T) {
+	ctx := context.Background()
+	ph := newPhone(t)
+	a, mem, acts := commandAgent(t, ph)
+	fc := a.Collect.(*fakeCollector)
+	fc.set(session.Snapshot{ID: "k", Title: "knip", Path: "/c/knip", State: session.Idle, Transcript: session.Transcript{ID: "c-unrelated"}})
+	if err := a.Refresh(ctx); err != nil {
+		t.Fatal(err)
+	}
+	_ = mem.Put(ctx, store.Ideas, "i1", idea.Idea{Project: "knip", Lens: "reuse", Title: "Idea 1", Status: idea.Open, ConversationID: "c-old"})
+	_ = mem.Put(ctx, store.Ideas, "i-done", idea.Idea{Project: "knip", Lens: "reuse", Title: "Added", Status: idea.Added})
+
+	if err := a.execute(ctx, ph.command("c1", command.Payload{Type: command.Discuss, Project: "knip", Idea: "i1"}, a.Now())); err != nil {
+		t.Fatal(err)
+	}
+	if res := mem.Updated(store.Commands, "c1"); res["status"] != command.Done {
+		t.Fatalf("result = %v", res)
+	}
+	if len(acts.calls) < 2 || !strings.HasPrefix(acts.calls[0], "clear k") || !strings.HasPrefix(acts.calls[1], "send k:") {
+		t.Fatalf("expected clear then send, got %v", acts.calls)
+	}
+
+	if err := a.execute(ctx, ph.command("c2", command.Payload{Type: command.Discuss, Project: "knip", Idea: "i-done"}, a.Now())); err != nil {
+		t.Fatal(err)
+	}
+	if res := mem.Updated(store.Commands, "c2"); res["status"] != command.Failed || !strings.Contains(res["error"].(string), "already added") {
+		t.Fatalf("closed idea result = %v", res)
+	}
+}

@@ -1186,6 +1186,70 @@ test.describe('signed in', () => {
     }
   });
 
+  test('an idea can be discussed with its worker, updated in place, and added from the discussion', async () => {
+    const base = {
+      project: 'knip', task: 'run', lens: 'reuse', title: 'Two date formatters',
+      value: 'Keeps timestamps consistent across every screen.',
+      why: 'Two formatters drift.', refs: ['board.js:67'], prompt: 'Merge the formatters',
+      status: 'open', created_at: new Date(Date.now() - 60_000),
+    };
+    await put(page, 'ideas/disc-1', base);
+    await page.goto('/app/#inbox');
+    await passkeyOn(page);
+    const sheet = page.getByRole('dialog', { name: 'Inbox' });
+    const card = sheet.locator('.task.idea', { hasText: 'Two date formatters' });
+    await card.getByRole('button', { name: 'Discuss idea: Two date formatters' }).click();
+    await card.getByLabel('Question or feedback (optional)').fill('Scope this to mobile only');
+    await card.getByRole('button', { name: 'Discuss', exact: true }).click();
+
+    await expect.poll(async () => (await list(page, 'commands')).find((c) => c.fields.type.stringValue === 'discuss')).toBeTruthy();
+    const cmd = (await list(page, 'commands')).find((c) => c.fields.type.stringValue === 'discuss')!;
+    expect(JSON.parse(cmd.fields.payload.stringValue)).toMatchObject({
+      type: 'discuss', project: 'knip', idea: 'disc-1', text: 'Scope this to mobile only',
+    });
+
+    // Simulate the laptop starting the discussion and finishing the command.
+    const discussion = { session_id: 'k', started_at: new Date(), applied_at: new Date() };
+    await put(page, 'ideas/disc-1', { ...base, discussing: true, discussion });
+    await put(page, `commands/${cmd.name.split('/').pop()}`, { ...plain(cmd.fields), status: 'done' });
+
+    await expect(page).toHaveURL(/#s-k$/);
+    const banner = page.locator('.task.idea.banner');
+    await expect(banner).toBeVisible();
+    await expect(banner.locator('.ititle')).toHaveText('Two date formatters');
+    await expect(banner.locator('.ivalue')).toHaveText('Keeps timestamps consistent across every screen.');
+
+    // Simulate the worker refining the idea after feedback: the banner updates live.
+    await put(page, 'ideas/disc-1', {
+      ...base, discussing: true, discussion,
+      title: 'Mobile date formatter',
+      value: 'Fixes timestamp drift on mobile screens.',
+      prompt: 'Merge the mobile formatters',
+    });
+    await expect(banner.locator('.ititle')).toHaveText('Mobile date formatter');
+    await expect(banner.locator('.ivalue')).toHaveText('Fixes timestamp drift on mobile screens.');
+
+    // Opening the inbox shows the idea linked to its active discussion.
+    await page.locator('.hpage').getByRole('button', { name: /^Inbox/ }).click();
+    const projSheet = page.getByRole('dialog', { name: 'knip inbox' });
+    const discBtn = projSheet.locator('.task.idea', { hasText: 'Mobile date formatter' }).getByRole('button', { name: 'Discussing' });
+    await expect(discBtn).toBeVisible();
+    await discBtn.click();
+    await expect(projSheet).toBeHidden();
+
+    // Add the refined idea to the inbox directly from the discussion banner.
+    await banner.getByRole('button', { name: 'Add task' }).click();
+    await expect(banner.getByRole('status')).toHaveText("Added to knip's inbox");
+    await expect(banner).toHaveCount(0);
+    await expect.poll(async () => (await get(page, 'ideas/disc-1')).status.stringValue).toBe('added');
+    const addedTask = (await get(page, 'ideas/disc-1')).added_task.stringValue;
+    expect((await get(page, `tasks/${addedTask}`)).text.stringValue).toContain('Merge the mobile formatters');
+
+    await page.request.delete(`${FIRESTORE}/${cmd.name.split('/documents/')[1]}`, { headers: admin });
+    await page.request.delete(`${FIRESTORE}/ideas/disc-1`, { headers: admin });
+    await page.request.delete(`${FIRESTORE}/tasks/${addedTask}`, { headers: admin });
+  });
+
   test('a sent task stays in the inbox, linked to its worker once the worker appears', async () => {
     await put(page, 'tasks/starting', { project: 'lala', text: 'Set up the repo', status: 'dispatched', session_id: 'new', created_at: new Date(Date.now() - 120_000), dispatched_at: new Date(Date.now() - 60_000) });
     await put(page, 'tasks/gone', { project: 'knip', text: 'Run the old check', status: 'dispatched', session_id: 'replaced', created_at: new Date(Date.now() - 3_600_000), dispatched_at: new Date(Date.now() - 1_800_000) });

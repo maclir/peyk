@@ -1,5 +1,5 @@
 import { renderMarkdown } from "./markdown.js";
-import { STATES, actionsLeft, activity, ago, usageLeft, antigravityLeft, tightest, quotaState, MODEL_POOLS, antigravityPools, modelVersions, sessionModel, modelSwitchState, answerText, awaitingReply, cardProgress, currentTask, filterQueue, hasProgress, laptopOnline, mergeReply, monogram, pendingLabel, pushLabel, queue, queueCounts, quickAction, rankAt, topRank, replyFields, resumeAction, doneError, searchProjects, sentState, sentTasks, shareSessions, sortProjects, sortSessions, tags, toolAction, waitingReplies, withDelivered, PROTOTYPE_KINDS, prototypeKind, nextPrototype, LENSES, IDEA_LIMITS, DEFAULT_IDEATE, isProjectLens, lensName, ideateText, toggleLens, pruneProjectLenses, openIdeas, ideaCount, ideaTaskText } from "./board.js";
+import { STATES, actionsLeft, activity, ago, usageLeft, antigravityLeft, tightest, quotaState, MODEL_POOLS, antigravityPools, modelVersions, sessionModel, modelSwitchState, answerText, awaitingReply, cardProgress, currentTask, filterQueue, hasProgress, laptopOnline, mergeReply, monogram, pendingLabel, pushLabel, queue, queueCounts, quickAction, rankAt, topRank, replyFields, resumeAction, doneError, searchProjects, sentState, sentTasks, shareSessions, sortProjects, sortSessions, tags, toolAction, waitingReplies, withDelivered, PROTOTYPE_KINDS, prototypeKind, nextPrototype, LENSES, IDEA_LIMITS, DEFAULT_IDEATE, isProjectLens, lensName, ideateText, toggleLens, pruneProjectLenses, openIdeas, ideaCount, ideaTaskText, activeIdeaDiscussion, ideaDiscussionSession } from "./board.js";
 import { createDraftStore, createImageDraftStore } from "./drafts.js";
 import { MAX_IMAGES, imageID, orphanedImages, prepareImage } from "./images.js";
 import * as passkey from "./passkey.js";
@@ -224,8 +224,8 @@ async function start(cfg) {
   const state = { sessions: new Map(), projects: [], tasks: [], replies: [], ideas: [],
     // A composer's ideation ask by its key, and the last one made, which the next starts from.
     ideates: new Map(), lastIdeate: DEFAULT_IDEATE,
-    // The idea whose dismissal note is being written.
-    dismissing: null, modelFor: null, modelFresh: null, modelAsked: new Map(), modelMore: new Set(), moving: new Map(), models: null, laptop: null, usage: null, actions: null, version: null, user: null, picked: null, busy: new Set(), share: null,
+    // The idea whose dismissal note or discussion prompt is being written.
+    dismissing: null, discussing: null, modelFor: null, modelFresh: null, modelAsked: new Map(), modelMore: new Set(), moving: new Map(), models: null, laptop: null, usage: null, actions: null, version: null, user: null, picked: null, busy: new Set(), share: null,
     // The last word on a command, by its busy key, shown beside the control that sent it: { text, busy, tone }.
     outcomes: new Map(), added: null, settledIdeas: new Map(), loaded: new Set(), push: "unknown", editing: null, sends: new Map(), drafts: new Map(), protos: new Map(), images: new Map(),
     filter: "ready", only: null, lastPicked: null, showDone: false, sideDone: false, factsOpen: false, menu: null, picking: false, pickFor: null, pickQuery: "",
@@ -541,7 +541,7 @@ async function start(cfg) {
     const selection = focused ? [focusedEl.selectionStart, focusedEl.selectionEnd, focusedEl.selectionDirection] : null;
     // Sync open idea disclosures from the visible DOM before replaceChildren so
     // a snapshot landing between a click and its queued toggle event keeps them open.
-    const ideaRoots = [app, ...(sideEl.hidden ? [] : [sideEl]), ...(inboxSheet.open ? [inboxSheet.body] : [])];
+    const ideaRoots = inboxSheet.open ? [inboxSheet.body] : [app, ...(sideEl.hidden ? [] : [sideEl])];
     for (const d of ideaRoots.flatMap((el) => [...el.querySelectorAll("details.iprompt[data-idea]")])) {
       if (d.open) state.openIdeas.add(d.dataset.idea);
       else state.openIdeas.delete(d.dataset.idea);
@@ -2230,6 +2230,10 @@ async function start(cfg) {
         outcomeLine(`worker:${s.id}`),
       ),
       next || task ? nowAndNext(task, next, now) : null,
+      !isWide ? (() => {
+        const discussing = activeIdeaDiscussion(shownIdeas(p?.name ?? null), s);
+        return discussing ? ideaCard(discussing, now, true, { banner: true }) : null;
+      })() : null,
       !isWide && g && g.unpushed > 0 ? pushCard(s, now) : null,
       s.prototypes && s.prototypes.length ? prototypes(s.prototypes, now) : null,
       convo,
@@ -2567,7 +2571,9 @@ async function start(cfg) {
 
   // An idea is added to its project's inbox the way a composer adds a task:
   // a tap adds it, and a long press also sends it when the worker is free.
-  function ideaCard(i, now, inProject) {
+  // When banner is true, the card sits at the top of the worker currently
+  // discussing the idea on narrow screens.
+  function ideaCard(i, now, inProject, { banner = false } = {}) {
     const key = `idea:${i.id}`;
     const p = projectNamed(i.project);
     const projLens = isProjectLens(i.lens);
@@ -2575,19 +2581,26 @@ async function start(cfg) {
       projLens ? face(p, i.project, "tiny") : null,
       lensName(i.lens, p?.lenses, i.lens_name));
     if (i.settled) {
-      return h("article", { class: "task idea settled" },
+      return h("article", { class: `task idea settled${banner ? " banner" : ""}` },
         h("div", { class: "thead" },
-          inProject ? null : [face(p, i.project, "sm"), h("span", { class: "proj" }, i.project)],
+          banner ? h("span", { class: "nnlabel" }, "Discussing idea")
+            : inProject ? null : [face(p, i.project, "sm"), h("span", { class: "proj" }, i.project)],
           lensTag()),
         h("div", { class: "ttext ititle" }, i.title),
         outcomeLine(key));
     }
     const open = state.menu === key;
     const dismissing = state.dismissing === i.id;
+    const discussing = !banner && state.discussing === i.id;
+    const discSession = ideaDiscussionSession(i, state.sessions);
     const dismissKey = `dismiss:${i.id}`;
+    const discussKey = `discuss:${i.id}`;
     const note = dismissing ? h("input", { type: "text", id: `dismiss-${i.id}`, class: "dnote", maxlength: "500", "aria-label": "Why dismiss it (optional)", placeholder: "Why, for later runs (optional)",
       oninput: (e) => textDrafts.set(dismissKey, e.target.value) }) : null;
     if (note) note.value = textDrafts.get(dismissKey) ?? "";
+    const discussNote = discussing ? h("input", { type: "text", id: `discuss-${i.id}`, class: "dnote", maxlength: "2000", "aria-label": "Question or feedback (optional)", placeholder: "Ask or give feedback (optional)",
+      oninput: (e) => textDrafts.set(discussKey, e.target.value) }) : null;
+    if (discussNote) discussNote.value = textDrafts.get(discussKey) ?? "";
     const hold = longPress(() => Boolean(projectNamed(i.project)?.free), () => addIdea(i, true));
     // The long press swallows the click that ends a hold; any other click adds.
     const onclick = (e) => { hold.onclick(e); if (!e.defaultPrevented) addIdea(i, false); };
@@ -2612,32 +2625,79 @@ async function start(cfg) {
           h("span", { class: "ilabel" }, "Task"),
           h("div", { class: "ttext" }, ideaTaskText(i))))
       : h("div", { class: "ttext" }, ideaTaskText(i)));
-    return h("article", { class: "task idea" },
+    const discussControl = banner ? null
+      : discSession
+        ? h("button", { type: "button", class: "chipbtn discuss", onclick: () => openSession(discSession.id) }, icon("context"), "Discussing")
+        : busyButton(discussKey, {
+          type: "button",
+          class: discussing ? "icon round discussbtn active" : "icon round discussbtn",
+          "aria-label": `Discuss idea: ${i.title}`,
+          "aria-expanded": String(discussing),
+          title: !p ? "Project missing" : p.free ? "Discuss or refine with worker" : `${i.project} is ${p.busy}`,
+          disabled: !p?.free ? "" : null,
+          onclick: () => {
+            state.menu = null;
+            state.dismissing = null;
+            state.discussing = discussing ? null : i.id;
+            render();
+            if (!discussing) document.getElementById(`discuss-${i.id}`)?.focus();
+          },
+        }, icon("context"));
+    return h("article", { class: `task idea${banner ? " banner" : discSession ? " discussing" : ""}` },
       h("div", { class: "thead" },
-        inProject ? null : [face(p, i.project, "sm"), h("span", { class: "proj" }, i.project)],
+        banner ? h("span", { class: "nnlabel" }, "Discussing idea")
+          : inProject ? null : [face(p, i.project, "sm"), h("span", { class: "proj" }, i.project)],
         lensTag(),
-        h("span", { class: "when" }, ago(i.created_at, now)),
+        banner ? null : h("span", { class: "when" }, ago(i.created_at, now)),
         h("span", { class: "grow" }),
         h("div", { class: "wmenu" },
           h("button", { type: "button", class: "icon", "aria-label": `More actions: ${i.title}`, "aria-haspopup": "menu", "aria-expanded": String(open),
             onclick: () => { state.menu = open ? null : key; render(); } }, icon("more")),
           open ? h("div", { class: "pop", role: "menu", onkeydown: (e) => { if (e.key === "Escape") { state.menu = null; render(); } } },
-            h("button", { type: "button", role: "menuitem", class: "danger", onclick: () => { state.menu = null; state.dismissing = i.id; render(); document.querySelector(".dnote")?.focus(); } }, icon("x"), "Dismiss")) : null)),
+            h("button", { type: "button", role: "menuitem", class: "danger", onclick: () => { state.menu = null; state.discussing = null; state.dismissing = i.id; render(); document.querySelector(".dnote")?.focus(); } }, icon("x"), "Dismiss")) : null)),
       h("div", { class: "ttext ititle" }, i.title),
       hasValue ? h("div", { class: "ivalue" }, i.value) : null,
       !hasValue && i.why ? h("div", { class: "iwhy" }, i.why) : null,
       !hasValue && i.refs?.length ? h("div", { class: "irefs" }, i.refs.map((r) => h("code", {}, r))) : null,
       details,
+      discussing ? h("form", { class: "dismiss", onsubmit: (e) => { e.preventDefault(); discussIdea(i, discussNote.value.trim()); } },
+        discussNote,
+        h("button", { type: "button", class: "link", onclick: () => { textDrafts.delete(discussKey); state.discussing = null; render(); } }, "Cancel"),
+        busyButton(discussKey, { type: "submit", class: "primary", disabled: !p?.free ? "" : null }, "Discuss")) : null,
       dismissing ? h("form", { class: "dismiss", onsubmit: (e) => { e.preventDefault(); dismissIdea(i, note.value.trim()); } },
         note,
         h("button", { type: "button", class: "link", onclick: () => { textDrafts.delete(dismissKey); state.dismissing = null; render(); } }, "Cancel"),
         busyButton(`dismiss:${i.id}`, { type: "submit" }, "Dismiss")) : null,
       h("div", { class: "tfoot" },
         h("span", { class: "tstatus" }, !p ? "" : p.free ? (p.session_id ? "Free" : "Starts a new worker") : `Waiting · ${p.busy}`),
+        discussControl,
         busyButton(key, { type: "button", class: "round go", "aria-label": "Add task", title: "Add task", ...hold, onclick },
           icon("addtask"), heldIcon())),
       outcomeLine(key),
     );
+  }
+
+  function openSession(id) {
+    const target = `#s-${encodeURIComponent(id)}`;
+    if (location.hash !== target) location.hash = target;
+    else if (inboxSheet?.open) closeLayer("inbox");
+    else render();
+  }
+
+  function discussIdea(i, text) {
+    const key = `discuss:${i.id}`;
+    const p = projectNamed(i.project);
+    if (!p?.free || state.busy.has(key)) return;
+    sendCommand("discuss", { project: i.project, idea: i.id, ...(text ? { text } : {}) }, `Discuss ${i.title}`, key,
+      (msg, busy, tone) => setOutcome(`idea:${i.id}`, msg, busy, tone),
+      () => {
+        textDrafts.delete(key);
+        if (state.discussing === i.id) state.discussing = null;
+        const latest = state.ideas.find((x) => x.id === i.id);
+        const sid = latest?.discussion?.session_id || projectNamed(i.project)?.session_id;
+        if (sid) openSession(sid);
+        else render();
+      }, { done: null });
   }
 
   async function addIdea(i, andSend) {
@@ -2659,6 +2719,8 @@ async function start(cfg) {
       return setOutcome(key, `Could not add the idea: ${err.message}`, false, "bad");
     }
     state.openIdeas.delete(i.id);
+    if (state.discussing === i.id) state.discussing = null;
+    textDrafts.delete(`discuss:${i.id}`);
     state.settledIdeas.set(i.id, i);
     if (andSend) send(t, hasConversation(t), { also: (text, busy, tone) => setOutcome(key, text, busy, tone) });
     else setOutcome(key, `Added to ${i.project}'s inbox`, false, "ok");
@@ -2669,7 +2731,9 @@ async function start(cfg) {
     try {
       await track(`dismiss:${i.id}`, () => fs.updateDoc(fs.doc(db, "ideas", i.id), note ? { status: "dismissed", note } : { status: "dismissed" }));
       textDrafts.delete(`dismiss:${i.id}`);
+      textDrafts.delete(`discuss:${i.id}`);
       state.openIdeas.delete(i.id);
+      if (state.discussing === i.id) state.discussing = null;
       state.dismissing = null;
       render();
     } catch (err) {

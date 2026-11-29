@@ -163,6 +163,86 @@ func (a *Agent) run(ctx context.Context, in store.Incoming) error {
 			return err
 		}
 		return a.followDeliveredConversation(ctx, id, conv)
+	case command.Discuss:
+		if p.Idea == "" {
+			return errors.New("discuss needs an idea")
+		}
+		ir, ok := a.Store.(store.IdeaReader)
+		if !ok {
+			return errors.New("this agent cannot read ideas")
+		}
+		target, found, err := ir.Idea(ctx, p.Idea)
+		if err != nil {
+			return err
+		}
+		if !found {
+			return fmt.Errorf("no idea %s", p.Idea)
+		}
+		if p.Project != "" && p.Project != target.Project {
+			return fmt.Errorf("idea %s belongs to %s, not %s", p.Idea, target.Project, p.Project)
+		}
+		if target.Status != idea.Open {
+			return fmt.Errorf("idea %q is already %s", target.Title, target.Status)
+		}
+		proj, ok := a.projects[target.Project]
+		if !ok {
+			return fmt.Errorf("no project named %s", target.Project)
+		}
+		if proj.Hidden {
+			return fmt.Errorf("%s is hidden; show it first", proj.Name)
+		}
+		if !proj.Free {
+			return fmt.Errorf("%s is not free: %s", proj.Name, proj.Busy)
+		}
+		text := idea.DiscussPrompt(target, p.Text)
+		id := proj.SessionID
+		s := a.sessions[id]
+		conversation := s.Transcript.ID
+		sameConv := conversation != "" && (conversation == target.ConversationID || (target.Discussion != nil && conversation == target.Discussion.ConversationID))
+		if id == "" {
+			if id, err = act.Create(ctx, proj.Path, proj.Name); err != nil {
+				return err
+			}
+			a.sessionsChanged = true
+			conversation = ""
+		} else if !s.Cleared && !sameConv {
+			t, err := act.Clear(ctx, id, s.Transcript)
+			if err != nil {
+				return fmt.Errorf("clear %s: %w", proj.Name, err)
+			}
+			if err := a.cleared(ctx, id, t); err != nil {
+				return err
+			}
+			conversation = t
+		}
+		sentAt := a.Now()
+		after := ""
+		if sameConv && a.sessions[id].Message != nil {
+			after = a.sessions[id].Message.ID
+		}
+		conv, err := act.Send(ctx, id, a.sessions[id].Transcript, text)
+		if err != nil {
+			return err
+		}
+		if conv != "" {
+			conversation = conv
+		}
+		if err := a.clearSessionDiscussions(ctx, id, p.Idea); err != nil {
+			return err
+		}
+		if err := a.Store.Update(ctx, store.Ideas, p.Idea, map[string]any{
+			"discussing": true,
+			"discussion": &idea.Discussion{
+				SessionID:      id,
+				ConversationID: conversation,
+				After:          after,
+				StartedAt:      sentAt,
+				AppliedAt:      sentAt,
+			},
+		}); err != nil {
+			return err
+		}
+		return a.followDeliveredConversation(ctx, id, conv)
 	case command.Reply:
 		s, err := a.session(p.Session)
 		if err != nil {
@@ -421,6 +501,9 @@ func (a *Agent) switchModel(ctx context.Context, act Actions, s session.Snapshot
 	if err := a.reattachTasks(ctx, s.ID, id); err != nil {
 		return err
 	}
+	if err := a.reattachDiscussions(ctx, s.ID, id); err != nil {
+		return err
+	}
 	_, err = act.Send(ctx, id, session.Transcript{}, catchUp(s))
 	return err
 }
@@ -453,6 +536,33 @@ func (a *Agent) reattachTasks(ctx context.Context, from, to string) error {
 			continue
 		}
 		if err := a.Store.Update(ctx, store.Tasks, id, map[string]any{"session_id": to, "conversation_id": ""}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// reattachDiscussions moves any active idea discussion carried across a tool
+// swap onto the new session, clearing conversation_id so refresh records the
+// new worker's conversation.
+func (a *Agent) reattachDiscussions(ctx context.Context, from, to string) error {
+	ir, ok := a.Store.(store.IdeaReader)
+	if !ok {
+		return nil
+	}
+	discussed, err := ir.DiscussedIdeas(ctx)
+	if err != nil {
+		return err
+	}
+	for id, i := range discussed {
+		if i.Discussion == nil || i.Discussion.SessionID != from {
+			continue
+		}
+		d := *i.Discussion
+		d.SessionID = to
+		d.ConversationID = ""
+		d.After = ""
+		if err := a.Store.Update(ctx, store.Ideas, id, map[string]any{"discussion": &d}); err != nil {
 			return err
 		}
 	}

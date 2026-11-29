@@ -8,6 +8,8 @@ import (
 
 	"cloud.google.com/go/firestore"
 	"google.golang.org/api/option"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	"github.com/maclir/peyk/internal/command"
 	"github.com/maclir/peyk/internal/idea"
@@ -193,6 +195,37 @@ func (s *Firestore) Ideas(ctx context.Context, project string) ([]idea.Idea, err
 		out = append(out, i)
 	}
 	sort.SliceStable(out, func(a, b int) bool { return out[a].CreatedAt.Before(out[b].CreatedAt) })
+	return out, nil
+}
+
+func (s *Firestore) Idea(ctx context.Context, id string) (idea.Idea, bool, error) {
+	doc, err := s.client.Collection(Ideas).Doc(id).Get(ctx)
+	if status.Code(err) == codes.NotFound {
+		return idea.Idea{}, false, nil
+	}
+	if err != nil {
+		return idea.Idea{}, false, fmt.Errorf("read idea %s: %w", id, err)
+	}
+	var i idea.Idea
+	if err := doc.DataTo(&i); err != nil {
+		return idea.Idea{}, false, fmt.Errorf("decode idea %s: %w", id, err)
+	}
+	return i, true, nil
+}
+
+func (s *Firestore) DiscussedIdeas(ctx context.Context) (map[string]idea.Idea, error) {
+	docs, err := s.client.Collection(Ideas).Where("discussing", "==", true).Documents(ctx).GetAll()
+	if err != nil {
+		return nil, fmt.Errorf("list discussed ideas: %w", err)
+	}
+	out := make(map[string]idea.Idea, len(docs))
+	for _, d := range docs {
+		var i idea.Idea
+		if err := d.DataTo(&i); err != nil {
+			return nil, fmt.Errorf("decode idea %s: %w", d.Ref.ID, err)
+		}
+		out[d.Ref.ID] = i
+	}
 	return out, nil
 }
 

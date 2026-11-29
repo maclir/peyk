@@ -305,6 +305,9 @@ func (a *Agent) Refresh(ctx context.Context) error {
 	if err := a.finishTasks(ctx); err != nil {
 		return err
 	}
+	if err := a.applyIdeaDiscussions(ctx); err != nil {
+		return err
+	}
 	if conversationsChanged(prev, a.sessions) {
 		if err := a.dropHeld(ctx); err != nil {
 			return err
@@ -750,7 +753,7 @@ func (a *Agent) finishTasks(ctx context.Context) error {
 			if s.Git != nil && s.Git.Last != nil {
 				head = s.Git.Last.Hash
 			}
-			n, err := a.fileIdeas(ctx, id, t, s.Ideas, head)
+			n, err := a.fileIdeas(ctx, id, t, s.Ideas, head, s.Transcript.ID)
 			if err != nil {
 				return err
 			}
@@ -791,7 +794,7 @@ func (a *Agent) projectLenses(p session.Project) []idea.Lens {
 // fileIdeas publishes what an ideation task's run reported. Each idea's id
 // is the task's and its place, so filing a task's ideas twice rewrites them
 // rather than adding copies.
-func (a *Agent) fileIdeas(ctx context.Context, taskID string, t store.Task, drafts []idea.Draft, commit string) (int, error) {
+func (a *Agent) fileIdeas(ctx context.Context, taskID string, t store.Task, drafts []idea.Draft, commit, conversation string) (int, error) {
 	known, err := a.ideas(ctx, t.Project)
 	if err != nil {
 		return 0, err
@@ -799,12 +802,100 @@ func (a *Agent) fileIdeas(ctx context.Context, taskID string, t store.Task, draf
 	at := a.Now()
 	ideas := idea.Accept(drafts, *t.Ideate, known, a.projectLenses(a.projects[t.Project])...)
 	for n, i := range ideas {
-		i.Project, i.Task, i.Commit, i.CreatedAt = t.Project, taskID, commit, at
+		i.Project, i.Task, i.Commit, i.ConversationID, i.CreatedAt = t.Project, taskID, commit, conversation, at
 		if err := a.Store.Put(ctx, store.Ideas, fmt.Sprintf("%s-%d", taskID, n+1), i); err != nil {
 			return n, err
 		}
 	}
 	return len(ideas), nil
+}
+
+// clearSessionDiscussions ends any other active idea discussion on sessionID
+// before a new discussion claims that worker.
+func (a *Agent) clearSessionDiscussions(ctx context.Context, sessionID, keepID string) error {
+	ir, ok := a.Store.(store.IdeaReader)
+	if !ok {
+		return nil
+	}
+	discussed, err := ir.DiscussedIdeas(ctx)
+	if err != nil {
+		return err
+	}
+	for id, i := range discussed {
+		if id == keepID || (i.Discussion != nil && i.Discussion.SessionID != sessionID) {
+			continue
+		}
+		if err := a.Store.Update(ctx, store.Ideas, id, map[string]any{"discussing": false, "discussion": nil}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// applyIdeaDiscussions follows active idea discussions: it updates an idea in
+// place whenever its discussion worker finishes a reply carrying a peyk-ideas
+// block, and clears the link once the idea leaves open status or the worker
+// moves on to another conversation.
+func (a *Agent) applyIdeaDiscussions(ctx context.Context) error {
+	ir, ok := a.Store.(store.IdeaReader)
+	if !ok {
+		return nil
+	}
+	discussed, err := ir.DiscussedIdeas(ctx)
+	if err != nil {
+		return err
+	}
+	for id, i := range discussed {
+		d := i.Discussion
+		if i.Status != idea.Open || d == nil {
+			if err := a.Store.Update(ctx, store.Ideas, id, map[string]any{"discussing": false, "discussion": nil}); err != nil {
+				return err
+			}
+			continue
+		}
+		s, ok := a.sessions[d.SessionID]
+		if !ok || s.Cleared || (d.ConversationID != "" && s.Transcript.ID != "" && s.Transcript.ID != d.ConversationID) {
+			if err := a.Store.Update(ctx, store.Ideas, id, map[string]any{"discussing": false, "discussion": nil}); err != nil {
+				return err
+			}
+			continue
+		}
+		next := *d
+		convRecorded := false
+		if next.ConversationID == "" && s.Transcript.ID != "" {
+			next.ConversationID = s.Transcript.ID
+			convRecorded = true
+		}
+		settled := s.State == session.Idle || s.State == session.Unpushed || s.State == session.Stopped
+		isNew := s.Message != nil && s.Message.At.After(next.AppliedAt) && (next.After == "" || s.Message.ID == "" || s.Message.ID != next.After)
+		if settled && isNew && len(s.Ideas) > 0 {
+			if updated, ok := idea.ApplyDraft(i, s.Ideas); ok {
+				next.After = s.Message.ID
+				next.AppliedAt = s.Message.At
+				fields := map[string]any{
+					"title":      updated.Title,
+					"value":      updated.Value,
+					"why":        updated.Why,
+					"refs":       updated.Refs,
+					"prompt":     updated.Prompt,
+					"discussion": &next,
+				}
+				if s.Git != nil && s.Git.Last != nil && s.Git.Last.Hash != "" {
+					fields["commit"] = s.Git.Last.Hash
+				}
+				if err := a.Store.Update(ctx, store.Ideas, id, fields); err != nil {
+					return err
+				}
+				continue
+			}
+		}
+		if convRecorded {
+			if err := a.Store.Update(ctx, store.Ideas, id, map[string]any{"discussion": &next}); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // serveHistory answers a history request. A failure only logs: the phone may
