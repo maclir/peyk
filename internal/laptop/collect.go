@@ -68,13 +68,19 @@ func (c Collector) Snapshot(ctx context.Context, s AoeSession) session.Snapshot 
 	if defaultModel == "" && t.Tool == "" && t.Dir != "" {
 		defaultModel = SettingsModel(profileOf(t.Dir))
 	}
+	v := &transcriptView{t: t}
+	status := c.activity(ctx, s, v)
+	backgrounded := false
+	if statusChecksBackground(status) {
+		backgrounded = v.backgrounded()
+	}
 	snap := session.Snapshot{
 		ID:           s.ID,
 		Title:        s.Title,
 		Path:         s.Path,
 		AoeStatus:    s.Status,
 		Tool:         t.Tool,
-		State:        session.Derive(c.activity(ctx, s, t), Backgrounded(t), git),
+		State:        session.Derive(status, backgrounded, git),
 		Git:          git,
 		Transcript:   t,
 		DefaultModel: defaultModel,
@@ -84,8 +90,20 @@ func (c Collector) Snapshot(ctx context.Context, s AoeSession) session.Snapshot 
 	if c.AoeHooks != "" && t.Dir != "" && t.Tool == "" && !PingsPeyk(profileOf(t.Dir)) {
 		snap.AoeHooks = filepath.Join(c.AoeHooks, s.ID)
 	}
-	c.Transcribe(&snap)
+	c.transcribe(&snap, v)
 	return snap
+}
+
+// statusChecksBackground reports whether session.Derive consults backgrounded
+// for status. Explicit statuses ignore it, so skipping Backgrounded avoids
+// scanning the transcript tail for active, errored, or stopped sessions.
+func statusChecksBackground(status string) bool {
+	switch status {
+	case "waiting", "running", "starting", "creating", "error", "stopped":
+		return false
+	default:
+		return true
+	}
 }
 
 // activity is aoe's status, corrected where aoe misreads the pane or lags
@@ -93,11 +111,11 @@ func (c Collector) Snapshot(ctx context.Context, s AoeSession) session.Snapshot 
 // waiting both while parked at its prompt and while working, and briefly keeps
 // reporting running after the final reply lands; its transcript and, during a
 // tool call, its tmux pane distinguish idle, running, and an approval prompt.
-func (c Collector) activity(ctx context.Context, s AoeSession, t session.Transcript) string {
-	if t.Tool != session.Antigravity || (s.Status != "waiting" && s.Status != "running") {
+func (c Collector) activity(ctx context.Context, s AoeSession, v *transcriptView) string {
+	if v.t.Tool != session.Antigravity || (s.Status != "waiting" && s.Status != "running") {
 		return s.Status
 	}
-	status, toolCall := antigravityStepStatus(t)
+	status, toolCall := v.activityStatus()
 	if toolCall && c.Aoe.Run != nil && c.Aoe.antigravityRunning(ctx, s.ID) {
 		return "running"
 	}
@@ -106,14 +124,18 @@ func (c Collector) activity(ctx context.Context, s AoeSession, t session.Transcr
 
 // Transcribe fills in what a snapshot reads from its transcript.
 func (c Collector) Transcribe(s *session.Snapshot) {
-	s.SetExchange(LastExchange(s.Transcript))
+	c.transcribe(s, &transcriptView{t: s.Transcript})
+}
+
+func (c Collector) transcribe(s *session.Snapshot, v *transcriptView) {
+	s.SetExchange(v.exchange())
 	s.Question = nil
 	if s.State == session.NeedsInput {
-		s.Question = PendingQuestion(s.Transcript)
+		s.Question = v.pendingQuestion()
 	}
 	s.Progress = nil
 	if s.State == session.Working {
-		s.Progress = Progress(s.Transcript)
+		s.Progress = v.progress()
 	}
 	s.Prototypes = nil
 	if c.Prototypes != nil {

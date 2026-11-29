@@ -25,11 +25,12 @@ type fakeCollector struct {
 	err   error
 	calls int
 	// replies, prompts, models and progress hold what each transcript, by id, now says.
-	replies  map[string]*session.Message
-	prompts  map[string]*session.Message
-	models   map[string]string
-	progress map[string]*session.Progress
-	lenses   map[string][]idea.Lens
+	replies       map[string]*session.Message
+	prompts       map[string]*session.Message
+	models        map[string]string
+	progress      map[string]*session.Progress
+	lenses        map[string][]idea.Lens
+	exchangeCalls map[string]int
 }
 
 func (f *fakeCollector) Lenses(dir string) []idea.Lens {
@@ -41,6 +42,10 @@ func (f *fakeCollector) Lenses(dir string) []idea.Lens {
 func (f *fakeCollector) Exchange(t session.Transcript) (*session.Message, *session.Message, string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.exchangeCalls == nil {
+		f.exchangeCalls = map[string]int{}
+	}
+	f.exchangeCalls[t.ID]++
 	r := f.replies[t.ID]
 	m := f.models[t.ID]
 	if m == "" && r != nil {
@@ -1077,21 +1082,30 @@ func TestAntigravityMidTurnProgressPublishesWithoutAFullRefresh(t *testing.T) {
 		t.Fatalf("initial progress = %+v", got)
 	}
 
+	c.models = map[string]string{"c1": "Gemini 4 Neon (High)"}
 	c.progress["c1"] = &session.Progress{
 		Tool:     "run_command",
 		Detail:   "Run full test suite",
 		Thinking: "Validating edits.",
 		Steps:    []session.Step{{Title: "Edit code", Status: "done"}, {Title: "Run tests", Status: "in_progress"}},
 	}
+	beforeCalls := c.exchangeCalls["c1"]
 	if err := a.RefreshReplies(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if c.count() != 1 {
 		t.Fatalf("mid-turn progress caused %d full refreshes", c.count()-1)
 	}
+	if calls := c.exchangeCalls["c1"] - beforeCalls; calls != 1 {
+		t.Fatalf("RefreshReplies called Exchange %d times for working Antigravity session, want 1", calls)
+	}
 	v, _ = mem.Get(store.Sessions, "g")
-	got := v.(session.Snapshot).Progress
+	snapAfter := v.(session.Snapshot)
+	got := snapAfter.Progress
 	if got == nil || got.Tool != "run_command" || got.Detail != "Run full test suite" || len(got.Steps) != 2 {
 		t.Fatalf("updated progress = %+v", got)
+	}
+	if snapAfter.Model != "Gemini 4 Neon (High)" {
+		t.Fatalf("model = %q, want Gemini 4 Neon (High)", snapAfter.Model)
 	}
 }

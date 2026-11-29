@@ -147,19 +147,28 @@ func antigravityTranscript(t session.Transcript) string {
 	return filepath.Join(t.Dir, "transcript.jsonl")
 }
 
-// antigravityExchange is LastExchange for an Antigravity conversation. The
+var (
+	agPlannerNeedle      = []byte("PLANNER_RESPONSE")
+	agUserInputNeedle    = []byte("USER_INPUT")
+	agRunCommandNeedle   = []byte("run_command")
+	agScheduleNeedle     = []byte("schedule")
+	agManageTaskNeedle   = []byte("manage_task")
+	agTaskStartedNeedle  = []byte("background task with task id: ")
+	agTaskFinishedNeedle = []byte("Task id ")
+)
+
+// antigravityExchangeLines is LastExchange for an Antigravity conversation. The
 // model comes from the newest planner response or prompt model-selection
 // record, even before the model writes its first reply or after the opening
 // prompt scrolls past the tail window. Antigravity does not write
 // transcript.jsonl until the first prompt, so an empty conversation with a
 // brain directory reports a /clear prompt at that directory's modification
 // time, matching Claude Code.
-func antigravityExchange(t session.Transcript) (reply, prompt *session.Message, model string) {
-	if t.ID == "" {
-		return nil, nil, ""
-	}
-	lines := tail(antigravityTranscript(t))
+func antigravityExchangeLines(t session.Transcript, lines [][]byte) (reply, prompt *session.Message, model string) {
 	for i := len(lines) - 1; i >= 0 && (reply == nil || prompt == nil || model == ""); i-- {
+		if !bytes.Contains(lines[i], agPlannerNeedle) && !bytes.Contains(lines[i], agUserInputNeedle) {
+			continue
+		}
 		var s step
 		if json.Unmarshal(lines[i], &s) != nil {
 			continue
@@ -201,15 +210,20 @@ var (
 	agTaskFinished = regexp.MustCompile(`Task id "([^"]+)" (?:finished|failed|cancelled|killed|exited)`)
 )
 
-// antigravityBackgrounded reports whether an Antigravity conversation has a
-// non-daemon background task that has not finished or been killed.
-func antigravityBackgrounded(t session.Transcript) bool {
-	if t.ID == "" {
-		return false
-	}
+// antigravityBackgroundedLines reports whether an Antigravity conversation has
+// a non-daemon background task that has not finished or been killed.
+func antigravityBackgroundedLines(lines [][]byte) bool {
 	running := map[string]bool{}
 	var allDaemons bool
-	for _, line := range tail(antigravityTranscript(t)) {
+	for _, line := range lines {
+		hasInterest := bytes.Contains(line, agRunCommandNeedle) ||
+			bytes.Contains(line, agScheduleNeedle) ||
+			(len(running) > 0 && (bytes.Contains(line, agManageTaskNeedle) || bytes.Contains(line, agTaskFinishedNeedle))) ||
+			(!allDaemons && bytes.Contains(line, agTaskStartedNeedle)) ||
+			(allDaemons && bytes.Contains(line, agPlannerNeedle))
+		if !hasInterest {
+			continue
+		}
 		var s step
 		if json.Unmarshal(line, &s) != nil {
 			continue
@@ -266,17 +280,13 @@ func argBool(raw json.RawMessage) bool {
 	return argString(raw) == "true"
 }
 
-// antigravityStepStatus derives an Antigravity session's status from the last
-// step of its transcript: "idle" once it has replied without calling a tool
-// (or before any step is recorded), "waiting" while a tool call has no result
-// yet, and "running" while the model is working after a prompt, tool result,
-// or system message. toolCall is true when waiting on a non-question tool call
-// that may still be running rather than awaiting approval.
-func antigravityStepStatus(t session.Transcript) (status string, toolCall bool) {
-	if t.ID == "" {
-		return "idle", false
-	}
-	lines := tail(antigravityTranscript(t))
+// antigravityStepStatusLines derives an Antigravity session's status from the
+// last step of its transcript: "idle" once it has replied without calling a
+// tool (or before any step is recorded), "waiting" while a tool call has no
+// result yet, and "running" while the model is working after a prompt, tool
+// result, or system message. toolCall is true when waiting on a non-question
+// tool call that may still be running rather than awaiting approval.
+func antigravityStepStatusLines(lines [][]byte) (status string, toolCall bool) {
 	for i := len(lines) - 1; i >= 0; i-- {
 		var s step
 		if json.Unmarshal(lines[i], &s) != nil {
@@ -301,7 +311,7 @@ func antigravityStepStatus(t session.Transcript) (status string, toolCall bool) 
 // AntigravityAsking reports whether the last step in t is an open
 // ask_question tool call waiting for the user.
 func AntigravityAsking(t session.Transcript) bool {
-	status, toolCall := antigravityStepStatus(t)
+	status, toolCall := (&transcriptView{t: t}).activityStatus()
 	return status == "waiting" && !toolCall
 }
 
@@ -388,18 +398,17 @@ func fullContent(t session.Transcript, index, cut string) string {
 
 const maxThinkingRunes = 280
 
-// antigravityProgress reads the current turn's live checklist, latest tool
+// antigravityProgressLines reads the current turn's live checklist, latest tool
 // call, and latest thinking summary. Scanning stops at the newest prompt so a
 // previous turn's activity never appears on a new one; thinking stops once a
 // newer visible reply has already landed in the turn.
-func antigravityProgress(t session.Transcript) *session.Progress {
-	if t.ID == "" {
-		return nil
-	}
-	lines := tail(antigravityTranscript(t))
+func antigravityProgressLines(t session.Transcript, lines [][]byte) *session.Progress {
 	var prog session.Progress
 	var sawReply bool
 	for i := len(lines) - 1; i >= 0; i-- {
+		if !bytes.Contains(lines[i], agPlannerNeedle) && !bytes.Contains(lines[i], agUserInputNeedle) {
+			continue
+		}
 		var s step
 		if json.Unmarshal(lines[i], &s) != nil {
 			continue

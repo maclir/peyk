@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/maclir/peyk/internal/session"
@@ -73,13 +74,72 @@ const recentTranscripts = 3
 // recorded transcript does it fall back to the directory's newest ones, taking
 // the one with the latest activity.
 func LastExchange(t session.Transcript) (reply, prompt *session.Message, model string) {
-	if t.Tool == session.Antigravity {
-		return antigravityExchange(t)
+	return (&transcriptView{t: t}).exchange()
+}
+
+// transcriptView loads a transcript's tail once so callers computing activity,
+// backgrounded status, exchange, pending question, and progress share one read
+// and one consistent snapshot of the file.
+type transcriptView struct {
+	t          session.Transcript
+	loaded     bool
+	lines      [][]byte
+	candLoaded bool
+	candidates []string
+}
+
+func (v *transcriptView) primaryLines() [][]byte {
+	if v.loaded {
+		return v.lines
 	}
-	if t.ID != "" {
-		return lastInFile(filepath.Join(t.Dir, t.ID+".jsonl"))
+	v.loaded = true
+	if v.t.ID == "" {
+		return nil
 	}
-	candidates := newestFirst(t.Dir)
+	if v.t.Tool == session.Antigravity {
+		v.lines = tail(antigravityTranscript(v.t))
+	} else {
+		v.lines = tail(filepath.Join(v.t.Dir, v.t.ID+".jsonl"))
+	}
+	return v.lines
+}
+
+func (v *transcriptView) fallbackCandidates() []string {
+	if !v.candLoaded {
+		v.candLoaded = true
+		v.candidates = newestFirst(v.t.Dir)
+	}
+	return v.candidates
+}
+
+func (v *transcriptView) activityStatus() (status string, toolCall bool) {
+	if v.t.ID == "" {
+		return "idle", false
+	}
+	return antigravityStepStatusLines(v.primaryLines())
+}
+
+func (v *transcriptView) backgrounded() bool {
+	if v.t.ID == "" {
+		return false
+	}
+	if v.t.Tool == session.Antigravity {
+		return antigravityBackgroundedLines(v.primaryLines())
+	}
+	return claudeBackgroundedLines(v.primaryLines())
+}
+
+func (v *transcriptView) exchange() (reply, prompt *session.Message, model string) {
+	if v.t.Tool == session.Antigravity {
+		if v.t.ID == "" {
+			return nil, nil, ""
+		}
+		return antigravityExchangeLines(v.t, v.primaryLines())
+	}
+	if v.t.ID != "" {
+		return lastInLines(v.primaryLines())
+	}
+	candidates := v.fallbackCandidates()
 	if len(candidates) > recentTranscripts {
 		candidates = candidates[:recentTranscripts]
 	}
@@ -93,6 +153,30 @@ func LastExchange(t session.Transcript) (reply, prompt *session.Message, model s
 		}
 	}
 	return reply, prompt, model
+}
+
+func (v *transcriptView) pendingQuestion() *session.Question {
+	if v.t.ID == "" || v.t.Tool == session.Antigravity {
+		return nil
+	}
+	return pendingQuestionInLines(v.primaryLines())
+}
+
+func (v *transcriptView) progress() *session.Progress {
+	if v.t.Tool == session.Antigravity {
+		if v.t.ID == "" {
+			return nil
+		}
+		return antigravityProgressLines(v.t, v.primaryLines())
+	}
+	if v.t.ID != "" {
+		return claudeProgressInLines(v.primaryLines(), v.t.Workdir)
+	}
+	candidates := v.fallbackCandidates()
+	if len(candidates) == 0 {
+		return nil
+	}
+	return claudeProgressInLines(tail(candidates[0]), v.t.Workdir)
 }
 
 func newest(ms ...*session.Message) time.Time {
@@ -225,16 +309,131 @@ func contentText(content json.RawMessage) string {
 	return strings.Join(texts, "\n\n")
 }
 
-// tail returns the transcript's last tailBytes as whole lines.
+const (
+	// maxTailCacheEntries and maxTailCacheBytes bound the stat-keyed tail cache
+	// so long-lived agent processes never accumulate closed conversations.
+	maxTailCacheEntries = 32
+	maxTailCacheBytes   = 32 << 20
+)
+
+type tailEntry struct {
+	size    int64
+	modTime time.Time
+	lines   [][]byte
+	bytes   int
+	lastUse uint64
+}
+
+type tailCache struct {
+	mu      sync.Mutex
+	entries map[string]*tailEntry
+	bytes   int
+	seq     uint64
+	read    func(string) (lines [][]byte, size int64, modTime time.Time, rawBytes int, ok bool)
+}
+
+var defaultTailCache tailCache
+
+func (c *tailCache) get(path string) [][]byte {
+	if path == "" {
+		return nil
+	}
+	info, err := os.Stat(path)
+	if err != nil || info.IsDir() {
+		c.delete(path)
+		return nil
+	}
+	c.mu.Lock()
+	if e, ok := c.entries[path]; ok && e.size == info.Size() && e.modTime.Equal(info.ModTime()) {
+		c.seq++
+		e.lastUse = c.seq
+		lines := e.lines
+		c.mu.Unlock()
+		return lines
+	}
+	read := c.read
+	c.mu.Unlock()
+	if read == nil {
+		read = readTailFile
+	}
+	lines, size, modTime, rawBytes, ok := read(path)
+	if !ok {
+		c.delete(path)
+		return nil
+	}
+	c.put(path, &tailEntry{
+		size:    size,
+		modTime: modTime,
+		lines:   lines,
+		bytes:   rawBytes,
+	})
+	return lines
+}
+
+func (c *tailCache) put(path string, e *tailEntry) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.entries == nil {
+		c.entries = map[string]*tailEntry{}
+	}
+	if old, ok := c.entries[path]; ok {
+		c.bytes -= old.bytes
+	}
+	c.seq++
+	e.lastUse = c.seq
+	c.entries[path] = e
+	c.bytes += e.bytes
+	for len(c.entries) > 1 && (len(c.entries) > maxTailCacheEntries || c.bytes > maxTailCacheBytes) {
+		var oldestPath string
+		var oldestUse uint64
+		for p, cand := range c.entries {
+			if p == path {
+				continue
+			}
+			if oldestPath == "" || cand.lastUse < oldestUse {
+				oldestPath, oldestUse = p, cand.lastUse
+			}
+		}
+		if oldestPath == "" {
+			break
+		}
+		c.bytes -= c.entries[oldestPath].bytes
+		delete(c.entries, oldestPath)
+	}
+}
+
+func (c *tailCache) delete(path string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if old, ok := c.entries[path]; ok {
+		c.bytes -= old.bytes
+		delete(c.entries, path)
+	}
+}
+
+func (c *tailCache) reset() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.entries = nil
+	c.bytes = 0
+}
+
+// tail returns the transcript's last tailBytes as whole lines, reusing the
+// cached slice while the file's size and modification time are unchanged.
+// Callers must treat the returned slices as read-only.
 func tail(path string) [][]byte {
+	return defaultTailCache.get(path)
+}
+
+func readTailFile(path string) (lines [][]byte, size int64, modTime time.Time, rawBytes int, ok bool) {
 	f, err := os.Open(path)
 	if err != nil {
-		return nil
+		return nil, 0, time.Time{}, 0, false
 	}
 	defer f.Close()
 	info, err := f.Stat()
 	if err != nil {
-		return nil
+		return nil, 0, time.Time{}, 0, false
 	}
 	start := info.Size() - tailBytes
 	if start < 0 {
@@ -242,13 +441,13 @@ func tail(path string) [][]byte {
 	}
 	data, err := io.ReadAll(io.NewSectionReader(f, start, info.Size()-start))
 	if err != nil {
-		return nil
+		return nil, 0, time.Time{}, 0, false
 	}
-	lines := bytes.Split(data, []byte("\n"))
+	lines = bytes.Split(data, []byte("\n"))
 	if start > 0 && len(lines) > 0 {
 		lines = lines[1:] // the first line was cut by the offset
 	}
-	return lines
+	return lines, info.Size(), info.ModTime(), len(data), true
 }
 
 // clearMarker is how Claude Code records /clear at the start of the
@@ -310,7 +509,10 @@ func openingClear(path string) (time.Time, bool) {
 // when a person has sent nothing since, and reads the model from the latest
 // non-synthetic assistant entry even before a text reply is written.
 func lastInFile(path string) (reply, prompt *session.Message, model string) {
-	lines := tail(path)
+	return lastInLines(tail(path))
+}
+
+func lastInLines(lines [][]byte) (reply, prompt *session.Message, model string) {
 	var cleared *session.Message
 	for i := len(lines) - 1; i >= 0 && (reply == nil || prompt == nil || model == ""); i-- {
 		if cleared == nil && bytes.Contains(lines[i], clearMarker) {
@@ -378,10 +580,10 @@ type toolUse struct {
 // AskUserQuestion call that has no result yet. Only the session's own
 // transcript is read, because a question is answered in that session alone.
 func PendingQuestion(t session.Transcript) *session.Question {
-	if t.ID == "" || t.Tool == session.Antigravity {
-		return nil
-	}
-	lines := tail(filepath.Join(t.Dir, t.ID+".jsonl"))
+	return (&transcriptView{t: t}).pendingQuestion()
+}
+
+func pendingQuestionInLines(lines [][]byte) *session.Question {
 	for i := len(lines) - 1; i >= 0; i-- {
 		if !bytes.Contains(lines[i], []byte(`"name":"`+askTool+`"`)) || !bytes.Contains(lines[i], []byte(`"type":"tool_use"`)) {
 			continue
@@ -487,36 +689,46 @@ func stopped(line []byte) []string {
 	return ids
 }
 
+var (
+	taskIDTag           = []byte("<task-id>")
+	stopToolNeedle      = []byte(`"name":"` + stopTool + `"`)
+	toolUseResultNeedle = []byte(`"toolUseResult"`)
+)
+
+type launchEntry struct {
+	entry
+	launch
+}
+
 // Backgrounded says whether the agent launched a task that has not ended:
 // Claude Code has not reported it and the agent has not stopped it. Claude Code wakes the agent when one ends, so its
 // turn finishing does not mean its work has. Only the session's own
 // transcript is read, because only its own process runs its tasks.
 func Backgrounded(t session.Transcript) bool {
-	if t.ID == "" {
-		return false
-	}
-	if t.Tool == session.Antigravity {
-		return antigravityBackgrounded(t)
-	}
+	return (&transcriptView{t: t}).backgrounded()
+}
+
+func claudeBackgroundedLines(lines [][]byte) bool {
 	running := map[string]bool{}
-	for _, line := range tail(filepath.Join(t.Dir, t.ID+".jsonl")) {
-		for _, m := range taskEnded.FindAllSubmatch(line, -1) {
-			delete(running, string(m[1]))
+	for _, line := range lines {
+		if len(running) > 0 && bytes.Contains(line, taskIDTag) {
+			for _, m := range taskEnded.FindAllSubmatch(line, -1) {
+				delete(running, string(m[1]))
+			}
 		}
-		if bytes.Contains(line, []byte(`"name":"`+stopTool+`"`)) {
+		if len(running) > 0 && bytes.Contains(line, stopToolNeedle) {
 			for _, id := range stopped(line) {
 				delete(running, id)
 			}
 		}
-		if !bytes.Contains(line, []byte(`"toolUseResult"`)) {
+		if !bytes.Contains(line, toolUseResultNeedle) {
 			continue
 		}
-		var e entry
-		var l launch
-		if json.Unmarshal(line, &e) != nil || e.IsSidechain || e.Type != "user" || json.Unmarshal(line, &l) != nil {
+		var le launchEntry
+		if json.Unmarshal(line, &le) != nil || le.IsSidechain || le.Type != "user" {
 			continue
 		}
-		if id := l.id(); id != "" {
+		if id := le.id(); id != "" {
 			running[id] = true
 		}
 	}
@@ -528,22 +740,10 @@ func Backgrounded(t session.Transcript) bool {
 // summary. Returns nil when no progress has been recorded after the latest
 // prompt.
 func Progress(t session.Transcript) *session.Progress {
-	if t.Tool == session.Antigravity {
-		return antigravityProgress(t)
-	}
-	return claudeProgress(t)
+	return (&transcriptView{t: t}).progress()
 }
 
-func claudeProgress(t session.Transcript) *session.Progress {
-	path := filepath.Join(t.Dir, t.ID+".jsonl")
-	if t.ID == "" {
-		newest := newestFirst(t.Dir)
-		if len(newest) == 0 {
-			return nil
-		}
-		path = newest[0]
-	}
-	lines := tail(path)
+func claudeProgressInLines(lines [][]byte, workdir string) *session.Progress {
 	var prog session.Progress
 	for i := len(lines) - 1; i >= 0; i-- {
 		line := lines[i]
@@ -590,7 +790,7 @@ func claudeProgress(t session.Transcript) *session.Progress {
 			}
 			if prog.Tool == "" {
 				prog.Tool = p.Name
-				prog.Detail = shortToolDetail(toolLine(p.Input), t.Workdir)
+				prog.Detail = shortToolDetail(toolLine(p.Input), workdir)
 				if prog.At.IsZero() {
 					prog.At = e.Timestamp
 				}

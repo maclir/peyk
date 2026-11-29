@@ -640,6 +640,11 @@ func (a *Agent) RefreshCI(ctx context.Context) error {
 	return a.publishSessions(ctx)
 }
 
+type exchangeResult struct {
+	reply, prompt *session.Message
+	model         string
+}
+
 // RefreshReplies rereads the transcripts of working sessions and publishes
 // the ones whose reply or prompt changed. Their state is left to Refresh,
 // unless a session has an open question or an Antigravity session moved on.
@@ -647,18 +652,32 @@ func (a *Agent) RefreshReplies(ctx context.Context) error {
 	if a.sessions == nil {
 		return nil
 	}
-	for _, s := range a.sessions {
+	var checked map[string]exchangeResult
+	for id, s := range a.sessions {
 		// The question may have been answered, which changes its state.
 		if s.Question != nil {
 			return a.Refresh(ctx)
 		}
-		if s.Tool == session.Antigravity && a.antigravityMoved(s) {
-			return a.Refresh(ctx)
+		if s.Tool == session.Antigravity {
+			moved, ex := a.antigravityMoved(s)
+			if moved {
+				return a.Refresh(ctx)
+			}
+			if s.State == session.Working {
+				if checked == nil {
+					checked = map[string]exchangeResult{}
+				}
+				checked[id] = ex
+			}
 		}
 	}
 	for id, s := range a.sessions {
 		if s.State == session.Working {
-			s.SetExchange(a.Collect.Exchange(s.Transcript))
+			if ex, ok := checked[id]; ok {
+				s.SetExchange(ex.reply, ex.prompt, ex.model)
+			} else {
+				s.SetExchange(a.Collect.Exchange(s.Transcript))
+			}
 			a.applyModel(&s)
 			s.Progress = a.Collect.Progress(s.Transcript)
 			a.sessions[id] = s
@@ -672,17 +691,18 @@ func (a *Agent) RefreshReplies(ctx context.Context) error {
 // Antigravity has no hook pinging the agent on turn boundaries, so a
 // transcript or cache write triggers a full refresh only when one of those
 // changed, ignoring mid-turn tool steps.
-func (a *Agent) antigravityMoved(s session.Snapshot) bool {
+func (a *Agent) antigravityMoved(s session.Snapshot) (bool, exchangeResult) {
 	if latest := laptop.LatestAntigravityConversation(s.Transcript.AppDir, s.Transcript.Workdir); latest != "" && latest != s.Transcript.ID {
 		if c, ok := a.clears[s.ID]; !ok || latest != c.stale {
-			return true
+			return true, exchangeResult{}
 		}
 	}
 	if s.State != session.NeedsInput && laptop.AntigravityAsking(s.Transcript) {
-		return true
+		return true, exchangeResult{}
 	}
-	reply, prompt, _ := a.Collect.Exchange(s.Transcript)
-	return !sameMessage(reply, s.Message) || !sameMessage(prompt, s.Prompt)
+	reply, prompt, model := a.Collect.Exchange(s.Transcript)
+	moved := !sameMessage(reply, s.Message) || !sameMessage(prompt, s.Prompt)
+	return moved, exchangeResult{reply: reply, prompt: prompt, model: model}
 }
 
 func sameMessage(a, b *session.Message) bool {
