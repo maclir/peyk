@@ -31,13 +31,13 @@ type fakeCollector struct {
 	progress      map[string]*session.Progress
 	lenses        map[string][]idea.Lens
 	exchangeCalls map[string]int
-	agIdle        map[string]bool
+	agStatus      map[string]string
 }
 
-func (f *fakeCollector) AntigravityIdle(_ context.Context, id string) bool {
+func (f *fakeCollector) AntigravityStatus(_ context.Context, id string, _ session.Transcript) string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return f.agIdle[id]
+	return f.agStatus[id]
 }
 
 func (f *fakeCollector) Lenses(dir string) []idea.Lens {
@@ -1117,13 +1117,13 @@ func TestAntigravityMidTurnProgressPublishesWithoutAFullRefresh(t *testing.T) {
 	}
 }
 
-func TestWorkingAntigravitySessionWatchesConversationsAndRefreshesWhenPaneGoesIdle(t *testing.T) {
+func TestWorkingAntigravitySessionWatchesConversationsAndRefreshesOnActivityChanges(t *testing.T) {
 	ctx := context.Background()
 	app := t.TempDir()
 	mem := store.NewMemory()
 	c := &fakeCollector{
-		prompts: map[string]*session.Message{"c1": {ID: "0", Text: "fix it"}},
-		agIdle:  map[string]bool{},
+		prompts:  map[string]*session.Message{"c1": {ID: "0", Text: "fix it"}},
+		agStatus: map[string]string{"g": "running"},
 	}
 	tr := session.Transcript{Tool: session.Antigravity, AppDir: app, Workdir: "/c/gemi"}.WithID("c1")
 	snap := session.Snapshot{ID: "g", Title: "gemi", Path: "/c/gemi", Tool: session.Antigravity, State: session.Working, Transcript: tr}
@@ -1140,16 +1140,16 @@ func TestWorkingAntigravitySessionWatchesConversationsAndRefreshesWhenPaneGoesId
 		t.Fatalf("watched %v, want %s", w.dirs, wantDirs)
 	}
 
-	// While still working on the pane, a conversation DB write does not trigger a full refresh.
+	// While still working, a conversation DB write does not trigger a full refresh.
 	if err := a.RefreshReplies(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if c.count() != 1 {
-		t.Fatalf("still-working pane caused %d full refreshes", c.count()-1)
+		t.Fatalf("still-working session caused %d full refreshes", c.count()-1)
 	}
 
-	// Once the pane returns to its idle prompt after an unlogged error, RefreshReplies triggers a full refresh.
-	c.agIdle["g"] = true
+	// Once activity transitions to error, RefreshReplies triggers a full refresh.
+	c.agStatus["g"] = "error"
 	snap.State = session.Error
 	c.Transcribe(&snap)
 	c.set(snap)
@@ -1157,7 +1157,7 @@ func TestWorkingAntigravitySessionWatchesConversationsAndRefreshesWhenPaneGoesId
 		t.Fatal(err)
 	}
 	if c.count() != 2 {
-		t.Fatalf("idle pane after error: refreshes = %d, want 2", c.count())
+		t.Fatalf("activity error: refreshes = %d, want 2", c.count())
 	}
 	v, _ := mem.Get(store.Sessions, "g")
 	if got := v.(session.Snapshot); got.State != session.Error || got.Progress != nil {
@@ -1167,5 +1167,31 @@ func TestWorkingAntigravitySessionWatchesConversationsAndRefreshesWhenPaneGoesId
 	wantAfter := filepath.Join(app, "cache") + "," + filepath.Join(app, "brain", "c1")
 	if strings.Join(w.dirs, ",") != wantAfter {
 		t.Fatalf("watched after error = %v, want %s", w.dirs, wantAfter)
+	}
+
+	// An idle session whose activity turns running (for example after an initial
+	// refresh caught a stale idle pane before tool steps landed) triggers a full
+	// refresh on the next transcript write even when Prompt and Message did not change.
+	c.agStatus["g"] = "idle"
+	snap.State = session.Idle
+	c.Transcribe(&snap)
+	c.set(snap)
+	if err := a.Refresh(ctx); err != nil {
+		t.Fatal(err)
+	}
+	before := c.count()
+	c.agStatus["g"] = "running"
+	snap.State = session.Working
+	c.Transcribe(&snap)
+	c.set(snap)
+	if err := a.RefreshReplies(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if c.count() != before+1 {
+		t.Fatalf("idle -> running activity change: refreshes = %d, want %d", c.count(), before+1)
+	}
+	v, _ = mem.Get(store.Sessions, "g")
+	if got := v.(session.Snapshot); got.State != session.Working {
+		t.Fatalf("published = %+v, want working", got)
 	}
 }

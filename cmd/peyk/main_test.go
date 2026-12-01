@@ -158,3 +158,62 @@ func TestPublishPrototypeSendsFileOverSocket(t *testing.T) {
 		t.Fatalf("out = %q", out.String())
 	}
 }
+
+func TestHandleHookSavesStatePingsOnChangeAndWritesEmptyJSON(t *testing.T) {
+	hooksDir := t.TempDir()
+	sockDir, err := os.MkdirTemp("/tmp", "peyk-hook-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(sockDir) })
+	sock := filepath.Join(sockDir, "agent.sock")
+	ln, err := agent.Listen(sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	pings := make(chan struct{}, 4)
+	go agent.Serve(ctx, ln, pings)
+
+	now := func() time.Time { return time.Date(2026, 12, 1, 20, 0, 0, 0, time.UTC) }
+	var out bytes.Buffer
+	body := `{"conversationId":"conv-1","hookEventName":"PreInvocation","lastUserInput":"hello"}`
+	if err := handleHook(strings.NewReader(body), &out, hooksDir, sock, now); err != nil {
+		t.Fatal(err)
+	}
+	if out.String() != "{}\n" {
+		t.Fatalf("stdout = %q, want {}", out.String())
+	}
+	select {
+	case <-pings:
+	case <-time.After(time.Second):
+		t.Fatal("first PreInvocation did not ping agent")
+	}
+
+	// Repeating PreInvocation in the same turn writes {} without pinging again.
+	out.Reset()
+	if err := handleHook(strings.NewReader(body), &out, hooksDir, sock, now); err != nil {
+		t.Fatal(err)
+	}
+	if out.String() != "{}\n" {
+		t.Fatalf("stdout = %q, want {}", out.String())
+	}
+	select {
+	case <-pings:
+		t.Fatal("duplicate PreInvocation pinged agent")
+	case <-time.After(100 * time.Millisecond):
+	}
+
+	// Stop transitions state and pings again.
+	out.Reset()
+	stopBody := `{"conversationId":"conv-1","hookEventName":"Stop","terminationReason":"NO_TOOL_CALL","lastUserInput":"hello"}`
+	if err := handleHook(strings.NewReader(stopBody), &out, hooksDir, sock, now); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-pings:
+	case <-time.After(time.Second):
+		t.Fatal("Stop did not ping agent")
+	}
+}

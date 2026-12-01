@@ -41,11 +41,11 @@ type lensFinder interface {
 	Lenses(dir string) []idea.Lens
 }
 
-// antigravityIdleChecker checks whether a working Antigravity session's pane
-// has returned to its idle prompt (for example after an error that Antigravity
-// did not write to transcript.jsonl).
-type antigravityIdleChecker interface {
-	AntigravityIdle(ctx context.Context, id string) bool
+// antigravityStatusChecker computes a live Antigravity session's current
+// activity status ("idle", "running", "waiting", "error") using the same
+// transcript, hook, and pane rules as Snapshot.
+type antigravityStatusChecker interface {
+	AntigravityStatus(ctx context.Context, id string, t session.Transcript) string
 }
 
 // Watcher follows the working directories of the published sessions.
@@ -700,19 +700,20 @@ func (a *Agent) RefreshReplies(ctx context.Context) error {
 }
 
 // antigravityMoved reports whether an Antigravity session switched
-// conversations, opened a question, returned to its idle prompt after an
-// unlogged error, or got a new prompt or reply since the last refresh.
-// Antigravity has no hook pinging the agent on turn boundaries, so a
-// transcript, cache, or conversation DB write triggers a full refresh only
-// when one of those changed, ignoring mid-turn tool steps.
+// conversations, changed activity state, attached a pending question, or got a
+// new prompt or reply since the last refresh.
 func (a *Agent) antigravityMoved(ctx context.Context, s session.Snapshot) (bool, exchangeResult) {
 	if latest := laptop.LatestAntigravityConversation(s.Transcript.AppDir, s.Transcript.Workdir); latest != "" && latest != s.Transcript.ID {
 		if c, ok := a.clears[s.ID]; !ok || latest != c.stale {
 			return true, exchangeResult{}
 		}
 	}
-	if s.State != session.NeedsInput && laptop.AntigravityAsking(s.Transcript) {
-		return true, exchangeResult{}
+	if s.State != session.Stopped {
+		if chk, ok := a.Collect.(antigravityStatusChecker); ok {
+			if status := chk.AntigravityStatus(ctx, s.ID, s.Transcript); !sameActivity(s.State, status) {
+				return true, exchangeResult{}
+			}
+		}
 	}
 	if s.State == session.NeedsInput && s.Question == nil && laptop.PendingQuestion(s.Transcript) != nil {
 		return true, exchangeResult{}
@@ -721,12 +722,22 @@ func (a *Agent) antigravityMoved(ctx context.Context, s session.Snapshot) (bool,
 	if !sameMessage(reply, s.Message) || !sameMessage(prompt, s.Prompt) {
 		return true, exchangeResult{reply: reply, prompt: prompt, model: model}
 	}
-	if s.State == session.Working {
-		if chk, ok := a.Collect.(antigravityIdleChecker); ok && chk.AntigravityIdle(ctx, s.ID) {
-			return true, exchangeResult{}
-		}
-	}
 	return false, exchangeResult{reply: reply, prompt: prompt, model: model}
+}
+
+func sameActivity(state session.State, status string) bool {
+	switch status {
+	case "running":
+		return state == session.Working
+	case "waiting":
+		return state == session.NeedsInput
+	case "error":
+		return state == session.Error
+	case "idle":
+		return state == session.Idle || state == session.Dirty || state == session.Unpushed
+	default:
+		return true
+	}
 }
 
 func sameMessage(a, b *session.Message) bool {

@@ -340,6 +340,96 @@ func TestAnAntigravitySessionStatusIsDerivedFromItsTranscriptAndPaneThoughAoeSay
 	if s := c.Snapshot(context.Background(), empty); s.State != session.Idle {
 		t.Errorf("empty conversation: state = %v, want %v", s.State, session.Idle)
 	}
+	// A stale aoe "idle" status right after a prompt is sent still derives working from transcript + pane.
+	paneText = runningPane
+	writeConversation(t, app, "/c/knip", "conv-1", []string{agyPrompt, agyTool}, []string{agyFull})
+	staleIdle := AoeSession{ID: "12345678abcd", Path: "/c/knip", Tool: session.Antigravity, Status: "idle"}
+	if s := c.Snapshot(context.Background(), staleIdle); s.State != session.Working {
+		t.Errorf("open turn while aoe reports idle: state = %v, want %v", s.State, session.Working)
+	}
+	// Non-live aoe lifecycle states stand without consulting transcript or pane.
+	for _, tc := range []struct {
+		aoeStatus string
+		want      session.State
+	}{
+		{"stopped", session.Stopped},
+		{"starting", session.Working},
+		{"creating", session.Working},
+		{"error", session.Error},
+	} {
+		s := c.Snapshot(context.Background(), AoeSession{ID: "12345678abcd", Path: "/c/knip", Tool: session.Antigravity, Status: tc.aoeStatus})
+		if s.State != tc.want {
+			t.Errorf("aoe lifecycle %q: state = %v, want %v", tc.aoeStatus, s.State, tc.want)
+		}
+	}
+}
+
+func TestAntigravityHookStateSavesDeduplicatesAndDrivesStatus(t *testing.T) {
+	t0 := time.Date(2026, 9, 10, 9, 56, 20, 0, time.UTC)
+	hooksDir := t.TempDir()
+
+	// PreInvocation starts running and deduplicates repeated calls in the same turn.
+	conv, st, err := ParseAntigravityHook(strings.NewReader(`{"conversationId":"conv-1","hookEventName":"PreInvocation","lastUserInput":"Fix bug"}`), t0)
+	if err != nil || conv != "conv-1" || st == nil || st.Status != "running" || st.Event != "PreInvocation" {
+		t.Fatalf("PreInvocation = %q %+v %v", conv, st, err)
+	}
+	if changed, err := SaveAntigravityHook(hooksDir, conv, *st); err != nil || !changed {
+		t.Fatalf("first save = %v, %v; want true, nil", changed, err)
+	}
+	if changed, err := SaveAntigravityHook(hooksDir, conv, *st); err != nil || changed {
+		t.Fatalf("duplicate PreInvocation save = %v, %v; want false, nil", changed, err)
+	}
+
+	// Stop with ERROR saves and reports error without needing tmux pane scraping.
+	tStop := time.Date(2026, 9, 10, 9, 56, 30, 0, time.UTC)
+	conv, st, err = ParseAntigravityHook(strings.NewReader(`{"conversationId":"conv-1","hookEventName":"Stop","terminationReason":"ERROR","error":"quota exceeded","lastUserInput":"Fix bug"}`), tStop)
+	if err != nil || conv != "conv-1" || st == nil || st.Status != "error" || st.Reason != "ERROR" {
+		t.Fatalf("Stop(ERROR) = %q %+v %v", conv, st, err)
+	}
+	if changed, err := SaveAntigravityHook(hooksDir, conv, *st); err != nil || !changed {
+		t.Fatalf("Stop(ERROR) save = %v, %v; want true, nil", changed, err)
+	}
+
+	app := t.TempDir()
+	notGit := func(context.Context, string, string, ...string) ([]byte, error) {
+		return nil, errors.New("not a repository")
+	}
+	c := Collector{Run: notGit, AntigravityDir: app, AntigravityHooks: hooksDir, Now: time.Now}
+	writeConversation(t, app, "/c/knip", "conv-1", []string{agyPrompt, agyTool, agyResult}, nil)
+	agy := AoeSession{ID: "12345678abcd", Path: "/c/knip", Tool: session.Antigravity, Status: "idle"}
+	if s := c.Snapshot(context.Background(), agy); s.State != session.Error {
+		t.Fatalf("fresh Stop(ERROR) hook: state = %v, want error", s.State)
+	}
+
+	// Stop with USER_CANCELED reports idle on an open transcript without pane scraping.
+	_, cancelSt, _ := ParseAntigravityHook(strings.NewReader(`{"conversationId":"conv-1","hookEventName":"Stop","terminationReason":"USER_CANCELED","lastUserInput":"Fix bug"}`), tStop)
+	if _, err := SaveAntigravityHook(hooksDir, "conv-1", *cancelSt); err != nil {
+		t.Fatal(err)
+	}
+	if s := c.Snapshot(context.Background(), agy); s.State != session.Idle {
+		t.Fatalf("fresh Stop(USER_CANCELED) hook: state = %v, want idle", s.State)
+	}
+
+	// A newer prompt in the transcript invalidates an older Stop hook.
+	newerPrompt := `{"step_index": 3, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE", "created_at": "2026-09-10T09:57:00Z", "content": "<USER_REQUEST>\nTry again\n</USER_REQUEST>"}`
+	writeConversation(t, app, "/c/knip", "conv-1", []string{agyPrompt, agyTool, agyResult, newerPrompt}, nil)
+	if s := c.Snapshot(context.Background(), agy); s.State != session.Working {
+		t.Fatalf("newer prompt after Stop hook: state = %v, want working", s.State)
+	}
+
+	// Unsafe conversation ids are rejected without error.
+	if id, bad, err := ParseAntigravityHook(strings.NewReader(`{"conversationId":"../escape","hookEventName":"Stop"}`), tStop); err != nil || id != "" || bad != nil {
+		t.Fatalf("unsafe id = %q %+v %v", id, bad, err)
+	}
+
+	// AntigravityStatus folds active background tasks into "running".
+	startCall := `{"step_index": 1, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "tool_calls": [{"name": "run_command", "args": {"CommandLine": "\"make test\""}}]}`
+	started := `{"step_index": 2, "source": "MODEL", "type": "GENERIC", "status": "RUNNING", "content": "Tool is running as a background task with task id: conv-bg/task-1\nLog output:"}`
+	waitingReply := `{"step_index": 3, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "created_at": "2026-09-10T09:57:10Z", "content": "Waiting for tests."}`
+	trBg := writeConversation(t, app, "/c/bg", "conv-bg", []string{agyPrompt, startCall, started, waitingReply}, nil)
+	if got := c.AntigravityStatus(context.Background(), "bg-id", trBg); got != "running" {
+		t.Fatalf("AntigravityStatus(backgrounded) = %q, want running", got)
+	}
 }
 
 func TestAntigravityProgressReadsStepsThinkingAndToolInCurrentTurn(t *testing.T) {

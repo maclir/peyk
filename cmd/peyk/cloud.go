@@ -55,6 +55,13 @@ func usageDir() string {
 	return filepath.Join(home, ".peyk", "usage")
 }
 
+// antigravityHooksDir is where `peyk hook` saves each Antigravity
+// conversation's last lifecycle hook state.
+func antigravityHooksDir() string {
+	home, _ := os.UserHomeDir()
+	return filepath.Join(home, ".peyk", "antigravity-hooks")
+}
+
 // agyPath is the Antigravity CLI the agent lists models with. The personal
 // environment installs it outside PATH, and aoe's personal profile runs the
 // same binary.

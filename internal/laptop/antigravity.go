@@ -281,39 +281,157 @@ func argBool(raw json.RawMessage) bool {
 	return argString(raw) == "true"
 }
 
+// AntigravityHookState is the last lifecycle event recorded by `peyk hook`
+// for one Antigravity conversation.
+type AntigravityHookState struct {
+	Status        string    `json:"status"`
+	Event         string    `json:"event"`
+	Reason        string    `json:"reason,omitempty"`
+	LastUserInput string    `json:"last_user_input,omitempty"`
+	At            time.Time `json:"at"`
+}
+
+// ParseAntigravityHook decodes an Antigravity lifecycle hook payload from r.
+// Unknown events or missing/unsafe conversation ids return nil state without
+// error so the hook never disrupts the agent loop.
+func ParseAntigravityHook(r io.Reader, now time.Time) (string, *AntigravityHookState, error) {
+	b, err := io.ReadAll(r)
+	if err != nil {
+		return "", nil, err
+	}
+	if len(bytes.TrimSpace(b)) == 0 {
+		return "", nil, nil
+	}
+	var payload struct {
+		ConversationID    string `json:"conversationId"`
+		HookEventName     string `json:"hookEventName"`
+		TerminationReason string `json:"terminationReason"`
+		Error             string `json:"error"`
+		LastUserInput     string `json:"lastUserInput"`
+		ToolCall          struct {
+			Name string `json:"name"`
+		} `json:"toolCall"`
+	}
+	if err := json.Unmarshal(b, &payload); err != nil {
+		return "", nil, nil
+	}
+	convID := strings.TrimSpace(payload.ConversationID)
+	if convID == "" || filepath.Base(convID) != convID || convID == "." || convID == ".." {
+		return "", nil, nil
+	}
+	var status string
+	switch payload.HookEventName {
+	case "SessionStart":
+		status = "idle"
+	case "PreInvocation", "PostToolUse":
+		status = "running"
+	case "PreToolUse":
+		if payload.ToolCall.Name == "ask_question" {
+			status = "waiting"
+		} else {
+			status = "running"
+		}
+	case "Stop":
+		if payload.TerminationReason == "ERROR" || strings.TrimSpace(payload.Error) != "" {
+			status = "error"
+		} else {
+			status = "idle"
+		}
+	default:
+		return "", nil, nil
+	}
+	return convID, &AntigravityHookState{
+		Status:        status,
+		Event:         payload.HookEventName,
+		Reason:        payload.TerminationReason,
+		LastUserInput: payload.LastUserInput,
+		At:            now.UTC(),
+	}, nil
+}
+
+// SaveAntigravityHook writes state for convID under dir unless the stored
+// status, event, reason, and prompt are unchanged. Skipping unchanged writes
+// avoids pinging a full refresh on repeated PreInvocation calls within one turn.
+func SaveAntigravityHook(dir, convID string, state AntigravityHookState) (bool, error) {
+	if dir == "" || convID == "" || filepath.Base(convID) != convID || convID == "." || convID == ".." {
+		return false, nil
+	}
+	path := filepath.Join(dir, convID+".json")
+	if old, ok := LoadAntigravityHook(dir, convID); ok &&
+		old.Status == state.Status &&
+		old.Event == state.Event &&
+		old.Reason == state.Reason &&
+		old.LastUserInput == state.LastUserInput {
+		return false, nil
+	}
+	b, err := json.Marshal(state)
+	if err != nil {
+		return false, err
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return false, err
+	}
+	tmp, err := os.CreateTemp(dir, ".hook-*")
+	if err != nil {
+		return false, err
+	}
+	defer os.Remove(tmp.Name())
+	if _, err := tmp.Write(b); err != nil {
+		tmp.Close()
+		return false, err
+	}
+	if err := tmp.Close(); err != nil {
+		return false, err
+	}
+	if err := os.Rename(tmp.Name(), path); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// LoadAntigravityHook returns the last hook state saved for convID, if any.
+func LoadAntigravityHook(dir, convID string) (*AntigravityHookState, bool) {
+	if dir == "" || convID == "" || filepath.Base(convID) != convID || convID == "." || convID == ".." {
+		return nil, false
+	}
+	b, err := os.ReadFile(filepath.Join(dir, convID+".json"))
+	if err != nil {
+		return nil, false
+	}
+	var state AntigravityHookState
+	if json.Unmarshal(b, &state) != nil || state.Status == "" {
+		return nil, false
+	}
+	return &state, true
+}
+
 // antigravityStepStatusLines derives an Antigravity session's status from the
 // last step of its transcript: "idle" once it has replied without calling a
 // tool (or before any step is recorded), "waiting" while a tool call has no
 // result yet, and "running" while the model is working after a prompt, tool
 // result, or system message. toolCall is true when waiting on a non-question
-// tool call that may still be running rather than awaiting approval.
-func antigravityStepStatusLines(lines [][]byte) (status string, toolCall bool) {
+// tool call that may still be running rather than awaiting approval, and
+// lastAt is the last step's timestamp.
+func antigravityStepStatusLines(lines [][]byte) (status string, toolCall bool, lastAt time.Time) {
 	for i := len(lines) - 1; i >= 0; i-- {
 		var s step
 		if json.Unmarshal(lines[i], &s) != nil {
 			continue
 		}
 		if s.reply() && len(s.ToolCalls) == 0 {
-			return "idle", false
+			return "idle", false, s.CreatedAt
 		}
 		if len(s.ToolCalls) > 0 {
 			for _, c := range s.ToolCalls {
 				if c.Name == "ask_question" {
-					return "waiting", false
+					return "waiting", false, s.CreatedAt
 				}
 			}
-			return "waiting", true
+			return "waiting", true, s.CreatedAt
 		}
-		return "running", false
+		return "running", false, s.CreatedAt
 	}
-	return "idle", false
-}
-
-// AntigravityAsking reports whether the last step in t is an open
-// ask_question tool call waiting for the user.
-func AntigravityAsking(t session.Transcript) bool {
-	status, toolCall := (&transcriptView{t: t}).activityStatus()
-	return status == "waiting" && !toolCall
+	return "idle", false, time.Time{}
 }
 
 // antigravityPendingQuestionLines returns the open ask_question dialog when the
@@ -435,16 +553,6 @@ func (a Aoe) antigravityPane(ctx context.Context, id string) ([]byte, bool) {
 		return nil, false
 	}
 	return screen, true
-}
-
-// antigravityIdle reports whether an Antigravity session's tmux pane is back at
-// its idle prompt, and whether an error banner sits directly above the prompt.
-func (a Aoe) antigravityIdle(ctx context.Context, id string) (idle, errored bool) {
-	screen, ok := a.antigravityPane(ctx, id)
-	if !ok {
-		return false, false
-	}
-	return antigravityPaneIdle(screen)
 }
 
 func antigravityPaneRunning(screen []byte) bool {

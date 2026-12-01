@@ -23,6 +23,7 @@ const usage = `usage: peyk <command>
   status         print every live aoe session: state, last commit, push state, last reply
   agent          publish session state for the phone until stopped
   ping           tell a running agent that something changed (for hooks)
+  hook           record an Antigravity lifecycle hook event from stdin and ping the agent
   publish <file> host a self-contained HTML prototype in peyk and link it to this worker
   usage          save Claude Code's or Antigravity's limits from status line JSON on stdin (for statusLine)
   owner <email>  admit this Google account to peyk after its first sign-in
@@ -64,6 +65,8 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	case "ping":
 		agent.Ping(socketPath())
 		return nil
+	case "hook":
+		return handleHook(os.Stdin, out, antigravityHooksDir(), socketPath(), time.Now)
 	case "publish":
 		wd, _ := os.Getwd()
 		return publishPrototype(ctx, args[1:], publishSocketPath(), wd, out)
@@ -125,12 +128,33 @@ func saveUsage(in io.Reader) error {
 	return laptop.SaveUsage(filepath.Join(usageDir(), laptop.ClaudeUsageFile), u)
 }
 
+// handleHook records an Antigravity lifecycle hook payload from in, writes the
+// empty JSON response Antigravity expects on out, and pings the running agent
+// only when the conversation's hook state changed.
+func handleHook(in io.Reader, out io.Writer, dir, sock string, now func() time.Time) error {
+	_, _ = io.WriteString(out, "{}\n")
+	convID, state, err := laptop.ParseAntigravityHook(in, now())
+	if err != nil {
+		return nil
+	}
+	if state == nil {
+		agent.Ping(sock)
+		return nil
+	}
+	changed, err := laptop.SaveAntigravityHook(dir, convID, *state)
+	if err == nil && changed {
+		agent.Ping(sock)
+	}
+	return nil
+}
+
 func collector() laptop.Collector {
 	return laptop.Collector{
-		Aoe:            laptop.Aoe{Profile: env("PEYK_AOE_PROFILE", "personal"), Run: laptop.Exec},
-		Run:            laptop.Exec,
-		ClaudeDirs:     claudeDirs(),
-		AntigravityDir: laptop.AntigravityDir(),
+		Aoe:              laptop.Aoe{Profile: env("PEYK_AOE_PROFILE", "personal"), Run: laptop.Exec},
+		Run:              laptop.Exec,
+		ClaudeDirs:       claudeDirs(),
+		AntigravityDir:   laptop.AntigravityDir(),
+		AntigravityHooks: antigravityHooksDir(),
 		// aoe's hook writes under /tmp itself, not under $TMPDIR.
 		AoeHooks:      fmt.Sprintf("/tmp/aoe-hooks-%d", os.Getuid()),
 		Root:          projectsRoot(),

@@ -30,6 +30,9 @@ type Collector struct {
 	AoeHooks string
 	// AntigravityDir is where Antigravity CLI keeps its conversations.
 	AntigravityDir string
+	// AntigravityHooks is where `peyk hook` saves each Antigravity
+	// conversation's last lifecycle hook state.
+	AntigravityHooks string
 	// Root holds project repositories that can get a new session.
 	Root string
 	Now  func() time.Time
@@ -106,24 +109,39 @@ func statusChecksBackground(status string) bool {
 	}
 }
 
-// activity is aoe's status, corrected where aoe misreads the pane or lags
-// behind the transcript. aoe reports an Antigravity session in auto mode as
-// waiting both while parked at its prompt and while working, and briefly keeps
-// reporting running after the final reply lands; its transcript and tmux pane
-// distinguish idle, running, an error banner that aborted a turn without
-// writing to transcript.jsonl, and an approval prompt.
+// activity is aoe's status for Claude Code, and for Antigravity only its
+// process lifecycle states (stopped, starting, creating, error). For a live
+// Antigravity session, aoe's own idle/waiting/running guess misreads the
+// "esc to cancel" footer as waiting and lags turn starts, so antigravityStatus
+// derives the live status directly.
 func (c Collector) activity(ctx context.Context, s AoeSession, v *transcriptView) string {
-	if v.t.Tool != session.Antigravity || (s.Status != "waiting" && s.Status != "running") {
+	if v.t.Tool != session.Antigravity {
 		return s.Status
 	}
-	status, toolCall := v.activityStatus()
+	switch s.Status {
+	case "stopped", "starting", "creating", "error":
+		return s.Status
+	}
+	return c.antigravityStatus(ctx, s.ID, v)
+}
+
+// antigravityStatus maps a live Antigravity session to "idle", "running",
+// "waiting", or "error" from its transcript, recorded Stop hook, and tmux pane.
+func (c Collector) antigravityStatus(ctx context.Context, id string, v *transcriptView) string {
+	status, toolCall, lastAt := v.activityStatus()
+	if status == "waiting" && !toolCall {
+		return "waiting"
+	}
+	if h, ok := LoadAntigravityHook(c.AntigravityHooks, v.t.ID); ok && h.Event == "Stop" && !h.At.Before(lastAt) {
+		return h.Status
+	}
+	if status == "idle" {
+		return "idle"
+	}
 	if c.Aoe.Run == nil {
 		return status
 	}
-	if !toolCall && status != "running" {
-		return status
-	}
-	screen, ok := c.Aoe.antigravityPane(ctx, s.ID)
+	screen, ok := c.Aoe.antigravityPane(ctx, id)
 	if !ok {
 		return status
 	}
@@ -139,14 +157,16 @@ func (c Collector) activity(ctx context.Context, s AoeSession, v *transcriptView
 	return status
 }
 
-// AntigravityIdle reports whether an Antigravity session's tmux pane is back at
-// its idle input prompt.
-func (c Collector) AntigravityIdle(ctx context.Context, id string) bool {
-	if c.Aoe.Run == nil {
-		return false
+// AntigravityStatus reports a live Antigravity session's current activity
+// status ("idle", "running", "waiting", "error") using the same rules as
+// Snapshot, folding active background tasks into "running".
+func (c Collector) AntigravityStatus(ctx context.Context, id string, t session.Transcript) string {
+	v := &transcriptView{t: t}
+	status := c.antigravityStatus(ctx, id, v)
+	if statusChecksBackground(status) && v.backgrounded() {
+		return "running"
 	}
-	idle, _ := c.Aoe.antigravityIdle(ctx, id)
-	return idle
+	return status
 }
 
 // Transcribe fills in what a snapshot reads from its transcript.

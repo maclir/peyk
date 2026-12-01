@@ -282,20 +282,20 @@ func TestSingleRefreshReadsEachTranscriptTailAtMostOnce(t *testing.T) {
 	}
 
 	// Antigravity RefreshReplies / antigravityMoved sequence on a cold cache
-	// (AntigravityAsking -> Exchange -> Progress -> Snapshot) reads transcript.jsonl once.
+	// (AntigravityStatus -> Exchange -> Progress -> Snapshot) reads transcript.jsonl once.
 	defaultTailCache.reset()
 	readsReplies := countTailReads(t)
-	if AntigravityAsking(agWorkTr) {
-		t.Fatal("working Antigravity transcript reported asking")
+	if got := c.AntigravityStatus(context.Background(), sessions[5].ID, agWorkTr); got != "running" {
+		t.Fatalf("AntigravityStatus(working) = %q, want running", got)
 	}
 	r, p, m := c.Exchange(agWorkTr)
 	prog := c.Progress(agWorkTr)
 	snapAfter := c.Snapshot(context.Background(), sessions[5])
 	if n := readsReplies(agWorkPath); n != 1 {
-		t.Fatalf("AntigravityAsking + Exchange + Progress + Snapshot read %s %d times, want 1", filepath.Base(agWorkPath), n)
+		t.Fatalf("AntigravityStatus + Exchange + Progress + Snapshot read %s %d times, want 1", filepath.Base(agWorkPath), n)
 	}
 	if n := readsReplies(agWorkFullPath); n != 1 {
-		t.Fatalf("AntigravityAsking + Exchange + Progress + Snapshot read %s %d times, want 1", filepath.Base(agWorkFullPath), n)
+		t.Fatalf("AntigravityStatus + Exchange + Progress + Snapshot read %s %d times, want 1", filepath.Base(agWorkFullPath), n)
 	}
 	if !reflect.DeepEqual(snapAfter.Message, r) || !reflect.DeepEqual(snapAfter.Prompt, p) || snapAfter.Model != m || !reflect.DeepEqual(snapAfter.Progress, prog) {
 		t.Fatalf("Snapshot diverged from Exchange/Progress: snap=%+v vs r=%+v p=%+v m=%q prog=%+v", snapAfter, r, p, m, prog)

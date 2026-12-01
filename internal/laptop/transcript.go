@@ -112,9 +112,9 @@ func (v *transcriptView) fallbackCandidates() []string {
 	return v.candidates
 }
 
-func (v *transcriptView) activityStatus() (status string, toolCall bool) {
+func (v *transcriptView) activityStatus() (status string, toolCall bool, lastAt time.Time) {
 	if v.t.ID == "" {
-		return "idle", false
+		return "idle", false, time.Time{}
 	}
 	return antigravityStepStatusLines(v.primaryLines())
 }
