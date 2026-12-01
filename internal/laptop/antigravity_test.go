@@ -120,8 +120,10 @@ func TestAntigravityBackgroundedTracksRunningTasks(t *testing.T) {
 	started := `{"step_index": 2, "source": "MODEL", "type": "GENERIC", "status": "RUNNING", "content": "Tool is running as a background task with task id: conv-1/task-2\nLog output:"}`
 	waitingReply := `{"step_index": 3, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "content": "Waiting for tests."}`
 	finished := `{"step_index": 4, "source": "SYSTEM", "type": "SYSTEM_MESSAGE", "status": "DONE", "content": "[Message] content=Task id \"conv-1/task-2\" finished with result: ok"}`
+	canceled := `{"step_index": 4, "source": "SYSTEM", "type": "SYSTEM_MESSAGE", "status": "DONE", "content": "[Message] content=Task id \"conv-1/task-2\" was canceled with result:\nTool execution was canceled"}`
 	killed := `{"step_index": 4, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "tool_calls": [{"name": "manage_task", "args": {"Action": "\"kill\"", "TaskId": "\"conv-1/task-2\""}}]}`
 	daemonCall := `{"step_index": 1, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "tool_calls": [{"name": "run_command", "args": {"CommandLine": "\"npm run dev\"", "IsDaemon": "true"}}]}`
+	readFixture := `{"step_index": 5, "source": "MODEL", "type": "GENERIC", "status": "DONE", "content": "133: \tagBgRunning := \"Tool is running as a background task with task id: ag-bg/task-1\""}`
 
 	tr := writeConversation(t, app, "/c/peyk", "conv-1", []string{startCall, started, waitingReply}, nil)
 	if !Backgrounded(tr) {
@@ -131,6 +133,10 @@ func TestAntigravityBackgroundedTracksRunningTasks(t *testing.T) {
 	if Backgrounded(tr) {
 		t.Fatal("finished background task should not report backgrounded")
 	}
+	tr = writeConversation(t, app, "/c/peyk", "conv-1", []string{startCall, started, waitingReply, canceled}, nil)
+	if Backgrounded(tr) {
+		t.Fatal("canceled background task should not report backgrounded")
+	}
 	tr = writeConversation(t, app, "/c/peyk", "conv-1", []string{startCall, started, waitingReply, killed}, nil)
 	if Backgrounded(tr) {
 		t.Fatal("killed background task should not report backgrounded")
@@ -138,6 +144,10 @@ func TestAntigravityBackgroundedTracksRunningTasks(t *testing.T) {
 	tr = writeConversation(t, app, "/c/peyk", "conv-1", []string{daemonCall, started, waitingReply}, nil)
 	if Backgrounded(tr) {
 		t.Fatal("daemon background task should not report backgrounded")
+	}
+	tr = writeConversation(t, app, "/c/peyk", "conv-1", []string{agyPrompt, readFixture, agyReply}, nil)
+	if Backgrounded(tr) {
+		t.Fatal("completed tool output containing the background-task phrase should not report backgrounded")
 	}
 }
 

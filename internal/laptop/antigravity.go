@@ -207,8 +207,8 @@ func antigravityExchangeLines(t session.Transcript, lines [][]byte) (reply, prom
 }
 
 var (
-	agTaskStarted  = regexp.MustCompile(`Tool is running as a background task with task id: (\S+)`)
-	agTaskFinished = regexp.MustCompile(`Task id "([^"]+)" (?:finished|failed|cancelled|killed|exited)`)
+	agTaskStarted  = regexp.MustCompile(`(?m)^Tool is running as a background task with task id: (\S+)`)
+	agTaskFinished = regexp.MustCompile(`Task id "([^"]+)" (?:was )?(?:finished|failed|cancell?ed|killed|exited)`)
 )
 
 // antigravityBackgroundedLines reports whether an Antigravity conversation has
@@ -246,7 +246,7 @@ func antigravityBackgroundedLines(lines [][]byte) bool {
 				}
 			}
 			allDaemons = bgCalls > 0 && bgCalls == daemonCalls
-		case s.Source == "MODEL" && s.Type == "GENERIC":
+		case s.Source == "MODEL" && s.Type == "GENERIC" && s.Status == "RUNNING":
 			if !allDaemons {
 				if m := agTaskStarted.FindStringSubmatch(s.Content); m != nil {
 					running[m[1]] = true
