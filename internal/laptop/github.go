@@ -67,6 +67,7 @@ func (g GitHub) Actions(ctx context.Context, now time.Time) (*session.Actions, e
 			Product     string  `json:"product"`
 			SKU         string  `json:"sku"`
 			GrossAmount float64 `json:"grossAmount"`
+			NetAmount   float64 `json:"netAmount"`
 			Repo        string  `json:"repositoryName"`
 		} `json:"usageItems"`
 	}
@@ -74,11 +75,28 @@ func (g GitHub) Actions(ctx context.Context, now time.Time) (*session.Actions, e
 	if err := g.get(ctx, path, &body); err != nil {
 		return nil, fmt.Errorf("actions billing of %s: %w", user.Login, err)
 	}
+	var public map[string]bool
+	for _, it := range body.Items {
+		if isActionsCompute(it.Product, it.SKU) && it.Repo != "" && it.NetAmount == 0 {
+			var err error
+			public, err = g.publicRepos(ctx, user.Login)
+			if err != nil {
+				return nil, fmt.Errorf("public repos of %s: %w", user.Login, err)
+			}
+			break
+		}
+	}
 	var total float64
 	byRepo := map[string]float64{}
 	for _, it := range body.Items {
 		// Artifact and cache storage has an allowance of its own.
-		if !strings.EqualFold(it.Product, "actions") || strings.Contains(strings.ToLower(it.SKU), "storage") {
+		if !isActionsCompute(it.Product, it.SKU) {
+			continue
+		}
+		// GitHub's usage endpoint reports standard-runner minutes on public
+		// repositories with full grossAmount and 100% discount (netAmount 0)
+		// without consuming the included private-repository allowance.
+		if it.NetAmount == 0 && public[strings.ToLower(it.Repo)] {
 			continue
 		}
 		total += it.GrossAmount
@@ -108,6 +126,40 @@ func (g GitHub) Actions(ctx context.Context, now time.Time) (*session.Actions, e
 		a.Repos = a.Repos[:actionsRepos]
 	}
 	return a, nil
+}
+
+func isActionsCompute(product, sku string) bool {
+	return strings.EqualFold(product, "actions") && !strings.Contains(strings.ToLower(sku), "storage")
+}
+
+func (g GitHub) publicRepos(ctx context.Context, login string) (map[string]bool, error) {
+	public := map[string]bool{}
+	const perPage = 100
+	for page := 1; ; page++ {
+		var repos []struct {
+			Name     string `json:"name"`
+			FullName string `json:"full_name"`
+			Private  bool   `json:"private"`
+		}
+		path := fmt.Sprintf("/users/%s/repos?type=owner&per_page=%d&page=%d", url.PathEscape(login), perPage, page)
+		if err := g.get(ctx, path, &repos); err != nil {
+			return nil, err
+		}
+		for _, r := range repos {
+			if r.Private {
+				continue
+			}
+			if r.Name != "" {
+				public[strings.ToLower(r.Name)] = true
+			}
+			if r.FullName != "" {
+				public[strings.ToLower(r.FullName)] = true
+			}
+		}
+		if len(repos) < perPage {
+			return public, nil
+		}
+	}
 }
 
 func (g GitHub) get(ctx context.Context, path string, into any) error {

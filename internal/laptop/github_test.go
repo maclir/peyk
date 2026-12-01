@@ -72,14 +72,26 @@ func TestGitHubActionsCountsTheMonthsComputeInLinuxMinutes(t *testing.T) {
 				t.Errorf("asked for %s", r.URL)
 			}
 			_, _ = io.WriteString(w, `{"usageItems":[
-				{"product":"actions","sku":"actions_linux","grossAmount":1.2,"repositoryName":"maclir/a"},
-				{"product":"actions","sku":"actions_linux","grossAmount":0.6,"repositoryName":"maclir/b"},
-				{"product":"actions","sku":"actions_macos","grossAmount":0.62,"repositoryName":"maclir/b"},
-				{"product":"actions","sku":"actions_linux","grossAmount":0.06,"repositoryName":"maclir/c"},
-				{"product":"actions","sku":"actions_linux","grossAmount":0.012,"repositoryName":"maclir/d"},
-				{"product":"actions","sku":"actions_storage","grossAmount":5,"repositoryName":"maclir/a"},
+				{"product":"actions","sku":"actions_linux","grossAmount":1.2,"netAmount":0,"repositoryName":"maclir/a"},
+				{"product":"actions","sku":"actions_linux","grossAmount":0.6,"netAmount":0,"repositoryName":"maclir/b"},
+				{"product":"actions","sku":"actions_macos","grossAmount":0.62,"netAmount":0,"repositoryName":"maclir/b"},
+				{"product":"actions","sku":"actions_linux","grossAmount":0.06,"netAmount":0,"repositoryName":"maclir/c"},
+				{"product":"actions","sku":"actions_linux","grossAmount":0.012,"netAmount":0,"repositoryName":"maclir/d"},
+				{"product":"actions","sku":"actions_linux","grossAmount":3.6,"netAmount":0,"repositoryName":"peyk"},
+				{"product":"actions","sku":"actions_linux","grossAmount":1.8,"netAmount":0,"repositoryName":"maclir/open"},
+				{"product":"actions","sku":"actions_linux_4_core","grossAmount":0.12,"netAmount":0.12,"repositoryName":"peyk"},
+				{"product":"actions","sku":"actions_storage","grossAmount":5,"netAmount":0,"repositoryName":"maclir/a"},
 				{"product":"copilot","sku":"copilot_premium_request","grossAmount":3}
 			]}`)
+		case "/users/maclir/repos":
+			if q := r.URL.Query(); q.Get("type") != "owner" || q.Get("page") != "1" {
+				t.Errorf("asked for %s", r.URL)
+			}
+			_, _ = io.WriteString(w, `[
+				{"name":"peyk","full_name":"maclir/peyk","private":false},
+				{"name":"open","full_name":"maclir/open","private":false},
+				{"name":"a","full_name":"maclir/a","private":true}
+			]`)
 		default:
 			t.Errorf("asked for %s", r.URL)
 		}
@@ -91,11 +103,64 @@ func TestGitHubActionsCountsTheMonthsComputeInLinuxMinutes(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := session.Actions{
-		Included: 2000, Used: 415, ResetsAt: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC),
-		Repos: []session.RepoUsage{{Repo: "maclir/b", Minutes: 203}, {Repo: "maclir/a", Minutes: 200}, {Repo: "maclir/c", Minutes: 10}},
+		Included: 2000, Used: 435, ResetsAt: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC),
+		Repos: []session.RepoUsage{{Repo: "maclir/b", Minutes: 203}, {Repo: "maclir/a", Minutes: 200}, {Repo: "peyk", Minutes: 20}},
 	}
 	if got.Included != want.Included || got.Used != want.Used || !got.ResetsAt.Equal(want.ResetsAt) || fmt.Sprint(got.Repos) != fmt.Sprint(want.Repos) {
 		t.Fatalf("got %+v, want %+v", *got, want)
+	}
+}
+
+func TestGitHubActionsPaginatesPublicRepos(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/user":
+			_, _ = io.WriteString(w, `{"login":"maclir"}`)
+		case "/users/maclir/settings/billing/usage":
+			_, _ = io.WriteString(w, `{"usageItems":[
+				{"product":"actions","sku":"Actions Linux","grossAmount":0.102,"netAmount":0,"repositoryName":"Peyk"}
+			]}`)
+		case "/users/maclir/repos":
+			switch r.URL.Query().Get("page") {
+			case "1":
+				var items []string
+				for i := range 100 {
+					items = append(items, fmt.Sprintf(`{"name":"r%d","full_name":"maclir/r%d","private":false}`, i, i))
+				}
+				_, _ = io.WriteString(w, "["+strings.Join(items, ",")+"]")
+			case "2":
+				_, _ = io.WriteString(w, `[{"name":"peyk","full_name":"maclir/peyk","private":false}]`)
+			default:
+				t.Errorf("unexpected page %s", r.URL)
+			}
+		default:
+			t.Errorf("asked for %s", r.URL)
+		}
+	}))
+	defer srv.Close()
+	got, err := GitHub{Client: srv.Client(), BaseURL: srv.URL}.Actions(context.Background(), time.Date(2026, 12, 1, 14, 0, 0, 0, time.UTC))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Used != 0 || len(got.Repos) != 0 {
+		t.Fatalf("got %+v, want 0 used and no repos", *got)
+	}
+}
+
+func TestGitHubActionsReportsPublicReposFailure(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/user":
+			_, _ = io.WriteString(w, `{"login":"maclir"}`)
+		case "/users/maclir/settings/billing/usage":
+			_, _ = io.WriteString(w, `{"usageItems":[{"product":"actions","sku":"Actions Linux","grossAmount":0.102,"netAmount":0,"repositoryName":"peyk"}]}`)
+		default:
+			http.Error(w, "boom", http.StatusInternalServerError)
+		}
+	}))
+	defer srv.Close()
+	if _, err := (GitHub{Client: srv.Client(), BaseURL: srv.URL}).Actions(context.Background(), time.Now()); err == nil || !strings.Contains(err.Error(), "500") {
+		t.Fatalf("err = %v", err)
 	}
 }
 
