@@ -155,8 +155,8 @@ test.describe('signed in', () => {
     await makeOwner(page);
     await page.getByRole('button', { name: 'Sign out' }).click();
     await signIn(page);
-    await expect(page.getByRole('button', { name: 'Laptop online. Check for updates' })).toBeVisible();
-    const usage = page.getByRole('button', { name: 'Usage: Claude 5h 77% left, 7d 5% left; Antigravity Gemini 5h 0% left, 7d 3% left; Actions 1,240 of 2,000 minutes left' });
+    await expect(page.locator('#home')).toHaveClass(/\bon\b/);
+    const usage = page.getByRole('button', { name: 'Laptop online; Usage: Claude 5h 77% left, 7d 5% left; Antigravity Gemini 5h 0% left, 7d 3% left; Actions 1,240 of 2,000 minutes left' });
     await expect(usage.locator('.meter')).toHaveCount(5);
     await expect(usage.locator('.meter.low')).toHaveCount(2);
     await expect(usage.locator('.meter.out')).toHaveCount(1);
@@ -165,26 +165,31 @@ test.describe('signed in', () => {
     await expect(usage.locator('.meter.gh i')).toHaveAttribute('style', 'width: 38%;');
 
     await usage.click();
-    const pop = page.getByRole('dialog', { name: 'Usage' });
+    const pop = page.getByRole('dialog', { name: 'Status and usage' });
+    await expect(pop.locator('.upstat.on')).toHaveText('Online');
     const claude = pop.getByRole('link', { name: 'Claude Code: 5h 77% left, 7d 5% left' });
     await expect(claude).toHaveAttribute('href', 'https://claude.ai/settings/usage');
+    await expect(claude.locator('.upct')).toHaveText(['77%', '5%']);
     await expect(claude.locator('.unote')).toHaveText([/^1h$/, /^2d$/]);
     await expect(claude.locator('.unote.low')).toHaveText('2d');
     const gemini = pop.getByRole('link', { name: 'Antigravity Gemini: 5h 0% left, 7d 3% left' });
+    await expect(gemini.locator('.upct')).toHaveText(['0%', '3%']);
     await expect(gemini.locator('.unote.out')).toHaveText(/^2\dm$/);
     await expect(gemini.locator('.unote.low')).toHaveText(/^2d$/);
     const actions = pop.getByRole('link', { name: 'GitHub Actions: 1,240 of 2,000 minutes left' });
     await expect(actions).toHaveAttribute('href', 'https://github.com/settings/billing');
+    await expect(actions.locator('.upct')).toHaveText('1,240 / 2,000 min');
     await expect(actions.locator('.unote')).toHaveText(/^9d$/);
+    await expect(pop.locator('.urepos')).toContainText('hamta 410m');
     await page.keyboard.press('Escape');
     await expect(pop).toBeHidden();
 
     const viewport = page.viewportSize()!;
-    for (const [width, fits] of [[360, 300], [300, 268]]) {
+    for (const [width, fits] of [[375, 344], [360, 336], [300, 276]]) {
       await page.setViewportSize({ width, height: viewport.height });
       await usage.click();
       const box = (await pop.boundingBox())!;
-      expect(box.x).toBeGreaterThanOrEqual(16);
+      expect(box.x).toBeGreaterThanOrEqual(12);
       expect(box.width).toBe(fits);
       await page.keyboard.press('Escape');
     }
@@ -278,7 +283,7 @@ test.describe('signed in', () => {
     await expect(side.getByRole('heading', { name: 'Unpushed commits · 2' })).toBeVisible();
     await expect(side.locator('.facts')).not.toHaveAttribute('open');
     await expect(side.locator(':scope > :last-child')).toHaveClass(/facts/);
-    await expect(page.locator('#laptop + #rev')).toBeVisible();
+    await expect(page.locator('#hstat #rev')).toBeVisible();
     const revBox = await page.locator('#rev').evaluate((rev) => {
       const before = rev.getBoundingClientRect();
       rev.classList.add('busy');
@@ -662,35 +667,41 @@ test.describe('signed in', () => {
     await page.request.delete(`${FIRESTORE}/laptop/models`, { headers: admin });
   });
 
-  test('tapping the laptop checks for updates, and Update is signed', async () => {
+  test('checking for updates and updating run from the status popover, and Update is signed', async () => {
     await page.goto('/');
-    await expect(page.getByRole('button', { name: /^Update the laptop/ })).toBeHidden();
-    await page.getByRole('button', { name: 'Laptop online. Check for updates' }).click();
-    await expect(page.locator('.hpop')).toHaveText('Waiting for the laptop…');
+    await page.locator('#usage').click();
+    const pop = page.getByRole('dialog', { name: 'Status and usage' });
+    await expect(pop.getByRole('button', { name: /^Update the laptop/ })).toBeHidden();
+    await pop.getByRole('button', { name: 'Check for updates' }).click();
+    await expect(pop.locator('.upoutcome')).toHaveText('Waiting for the laptop…');
     const check = (await list(page, 'commands')).find((c) => c.fields.type.stringValue === 'check')!;
     expect(check.fields.assertion).toBeUndefined();
     expect(check.fields.grant).toBeUndefined();
     await put(page, 'laptop/version', { commit: 'abc1234', behind: 2 });
     await put(page, `commands/${check.name.split('/').pop()}`, { ...plain(check.fields), status: 'done' });
-    await expect(page.locator('.hpop')).toHaveText('2 new commits to update to');
-    await expect(page.getByRole('button', { name: 'Laptop online at abc1234. Check for updates' })).toBeVisible();
+    await expect(pop.locator('.upoutcome')).toHaveText('2 new commits to update to');
+    await expect(page.locator('#home')).toHaveClass(/\bhas-update\b/);
+    await expect(pop.locator('.upcommit')).toHaveText('abc1234');
 
     await passkeyOn(page);
-    await page.getByRole('button', { name: 'Update the laptop: 2 new commits' }).click();
-    await expect(page.locator('.hpop')).toHaveText('Waiting for the laptop…');
+    await pop.getByRole('button', { name: 'Update the laptop: 2 new commits' }).click();
+    await expect(pop.locator('.upoutcome')).toHaveText('Waiting for the laptop…');
     const upd = (await list(page, 'commands')).find((c) => c.fields.type.stringValue === 'update')!;
     expect(upd.fields.grant).toBeDefined();
     await put(page, 'laptop/version', { commit: 'def5678', behind: 0 });
     await put(page, `commands/${upd.name.split('/').pop()}`, { ...plain(upd.fields), status: 'done' });
-    await expect(page.locator('.hpop')).toHaveText('Updated');
-    await expect(page.getByRole('button', { name: /^Update the laptop/ })).toBeHidden();
+    await expect(pop.locator('.upoutcome')).toHaveText('Updated');
+    await expect(pop.getByRole('button', { name: /^Update the laptop/ })).toBeHidden();
+    await expect(page.locator('#home')).not.toHaveClass(/\bhas-update\b/);
+    await page.keyboard.press('Escape');
   });
 
   test('a send that does not go out says so on its task', async () => {
     await put(page, 'laptop/status', { online: false, seen_at: new Date() });
     await put(page, 'tasks/proto', { project: 'knip', text: 'Open prototypes from a session', status: 'queued', created_at: new Date() });
     await page.goto('/app/#inbox');
-    await expect(page.getByRole('button', { name: 'Laptop offline, seen just now. Check for updates' })).toBeVisible();
+    await expect(page.locator('#home')).toHaveClass(/\boff\b/);
+    await expect(page.locator('#seen')).toHaveText('seen just now');
     const task = page.locator('.task', { hasText: 'Open prototypes from a session' });
     await task.getByRole('button', { name: /More actions/ }).click();
     await task.getByRole('menuitem', { name: 'Send without clearing' }).click();
@@ -1125,12 +1136,12 @@ test.describe('signed in', () => {
 
     // A live snapshot redrawing the inbox must not close an expanded idea or reopen a closed one.
     await put(page, 'laptop/version', { commit: 'deadbee', behind: 0 });
-    await expect(page.locator('#laptop')).toHaveAttribute('aria-label', /at deadbee/);
+    await expect(page.locator('#usage')).toHaveAttribute('aria-label', /at deadbee/);
     await expect(formatters.locator('details.iprompt')).toHaveAttribute('open', '');
     await expect(formatters.locator('details.iprompt .ttext')).toBeVisible();
     await formatters.locator('details.iprompt summary').click();
     await put(page, 'laptop/version', { commit: 'cafebab', behind: 0 });
-    await expect(page.locator('#laptop')).toHaveAttribute('aria-label', /at cafebab/);
+    await expect(page.locator('#usage')).toHaveAttribute('aria-label', /at cafebab/);
     await expect(formatters.locator('details.iprompt')).not.toHaveAttribute('open', '');
     await page.request.delete(`${FIRESTORE}/laptop/version`, { headers: admin });
 

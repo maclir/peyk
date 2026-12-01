@@ -27,6 +27,13 @@ a, button { }
 .bar h1 { margin: 0; line-height: 0; }
 /* The padding is the tap target; the negative margin keeps it from growing the header. */
 .bar h1 a { display: flex; align-items: center; padding: 8px; margin: -8px; color: var(--ink); text-decoration: none; }
+.logowrap { position: relative; display: inline-flex; }
+.logowrap img { display: block; }
+/* Laptop reachability is the dot on the Peyk mark; a pending update adds a top badge. */
+#home.on .logowrap::after, #home.off .logowrap::after { content: ""; position: absolute; right: -2px; bottom: -1px; width: 8px; height: 8px; border-radius: 50%; border: 2px solid var(--bg); }
+#home.on .logowrap::after { background: var(--ok); }
+#home.off .logowrap::after { background: var(--bad); }
+#home.has-update .logowrap::before { content: ""; position: absolute; right: -2px; top: -2px; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); border: 2px solid var(--bg); }
 .homeback { display: none; width: 22px; height: 22px; margin: 0 0 0 -6px; }
 .bar.sub .homeback { display: block; }
 .hpage { display: flex; align-items: center; gap: 2px; margin: -4px -8px -4px auto; }
@@ -34,37 +41,80 @@ a, button { }
 [hidden] { display: none !important; }
 .hstat { display: flex; align-items: center; gap: 14px; }
 .seen { font: 0.75rem var(--mono); color: var(--bad); }
-/* The laptop's state is the dot on its icon; text appears only when it is
-   offline. The padding is the tap target; the negative margin keeps it from
-   growing the header. */
-.laptop { position: relative; display: inline-flex; width: 22px; height: 22px; color: var(--muted); padding: 11px; margin: -11px; box-sizing: content-box; border: 0; background: none; border-radius: 0; font-weight: inherit; }
-.laptop.busy { opacity: 0.5; }
-.update { padding: 4px 10px; font-size: 0.8rem; border-radius: 99px; background: var(--accent); border-color: var(--accent); color: var(--bg); }
-.laptop svg { width: 22px; height: 22px; }
-.laptop.on::after, .laptop.off::after { content: ""; position: absolute; right: 8px; bottom: 12px; width: 8px; height: 8px; border-radius: 50%; border: 2px solid var(--bg); }
-.laptop.on::after { background: var(--ok); }
-.laptop.off::after { background: var(--bad); }
 /* One column: Claude Code's two windows, Antigravity's two, then the month's
    Actions minutes, each group set apart. */
 /* The padding is the tap target; the negative margin keeps it from growing the header. */
-.usage { display: flex; flex-direction: column; justify-content: center; gap: 2px; padding: 10px 4px; margin: -10px -4px; border: 0; border-radius: 6px; background: none; }
+.usage { display: flex; flex-direction: column; justify-content: center; gap: 2px; padding: 10px 6px; margin: -10px -6px; border: 0; border-radius: 8px; background: none; }
 .usage[aria-expanded="true"] { background: var(--run-soft); }
 .usage .meter { height: 3px; }
 .usage .meter.cc + .meter.ag, .usage .meter.gh { margin-top: 3px; }
-.wmenu .upop { right: auto; left: -4px; top: 34px; box-sizing: border-box; width: min(300px, calc(100vw - 32px)); padding: 12px 4px 8px; }
-.upop .uhead, .upop .urow { display: grid; grid-template-columns: minmax(0, 1fr) 64px 64px; column-gap: 16px; align-items: center; padding: 0 14px; }
-.upop .uhead { padding-bottom: 4px; font-size: 0.7rem; color: var(--muted); }
-.upop .urow { min-height: 44px; border-radius: 8px; color: var(--ink); text-decoration: none; font-size: 0.88rem; }
+.usage .ustatus { font: 600 0.72rem/1 var(--mono); color: var(--muted); padding: 4px 8px; border-radius: 99px; background: var(--paper); }
+.usage .ustatus.off { background: var(--bad-soft); color: var(--bad); }
+.wmenu .upop { right: auto; left: -4px; top: 34px; box-sizing: border-box; width: min(344px, calc(100vw - 24px)); padding: 0; overflow: hidden; border-radius: 14px; }
+.upop .uphead { display: flex; flex-direction: column; gap: 8px; padding: 12px 12px 10px; }
+.upop .uphead-top { display: flex; align-items: center; gap: 9px; }
+.upop .upbrand { width: 28px; height: 28px; flex: none; display: inline-flex; align-items: center; justify-content: center; border-radius: 8px; background: var(--paper); border: 1px solid var(--line); }
+.upop .upbrand img { display: block; width: 16px; height: 16px; }
+.upop .uptitlewrap { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.upop .uptitlerow { display: flex; align-items: center; gap: 7px; }
+.upop .uptitle { font-size: 0.85rem; font-weight: 600; line-height: 1.2; color: var(--ink); }
+.upop .upstat { display: inline-flex; align-items: center; gap: 5px; padding: 2px 7px 2px 6px; border-radius: 999px; font-size: 0.69rem; font-weight: 600; line-height: 1.25; }
+.upop .upstat::before { content: ""; width: 6px; height: 6px; border-radius: 50%; flex: none; background: currentColor; }
+.upop .upstat.on { background: var(--ok-soft); color: var(--ok); }
+.upop .upstat.off { background: var(--bad-soft); color: var(--bad); }
+.upop .upmeta { font-size: 0.72rem; line-height: 1.25; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.upop .upbanner { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 7px 9px; border-radius: 8px; background: var(--run-soft); font-size: 0.74rem; line-height: 1.3; }
+.upop .upbanner-title { font-weight: 600; color: var(--run); }
+.upop .upbanner-sub { color: var(--muted); margin-left: 4px; }
+.wmenu .upop button.upbanner-btn { flex: none; height: 26px; padding: 0 10px; border-radius: 6px; border: 0; background: var(--accent); color: var(--bg); font-size: 0.74rem; font-weight: 600; justify-content: center; }
+.upop .upoutcome { margin: 0; padding: 6px 9px; border-radius: 8px; background: var(--paper); font-size: 0.76rem; color: var(--muted); overflow-wrap: anywhere; }
+.upop .upoutcome[data-tone="ok"] { background: var(--ok-soft); color: var(--ok); }
+.upop .upoutcome[data-tone="warn"] { background: var(--warn-soft); color: var(--warn); }
+.upop .upoutcome[data-tone="bad"] { background: var(--bad-soft); color: var(--bad); }
+.upop .usect { border-top: 1px solid var(--line); padding: 8px 6px 6px; }
+.upop .uhead, .upop .urow { display: grid; grid-template-columns: minmax(0, 1fr) 80px 80px; column-gap: 10px; align-items: center; padding: 0 8px; }
+.upop .uhead { padding-bottom: 5px; font-size: 0.65rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
+.upop .urow { min-height: 44px; padding: 7px 8px; border-radius: 8px; color: var(--ink); text-decoration: none; font-size: 0.8rem; }
 .upop .urow:hover, .upop .urow:focus-visible { background: var(--paper); outline: none; }
-.upop .uname { display: flex; align-items: center; gap: 8px; }
-.upop hr { border: 0; border-top: 1px solid var(--line); margin: 6px 14px; }
-.upop .ucell { position: relative; }
+.upop .uname { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.upop .unamestack { display: flex; flex-direction: column; min-width: 0; }
+.upop .ulabel { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.upop .usub { font-size: 0.64rem; color: var(--muted); line-height: 1.15; }
+.upop .logo { width: 16px; height: 16px; }
+.upop .logo.gh svg { width: 16px; height: 16px; }
+.upop hr { border: 0; border-top: 1px solid var(--line); margin: 4px 8px; }
+.upop .ucell { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .upop .ucell.wide { grid-column: span 2; }
-.upop .ucell .meter { width: auto; }
-.upop .unote { position: absolute; top: 8px; left: 0; font-size: 0.7rem; line-height: 1; color: var(--muted); }
+.upop .ucelltop { display: flex; align-items: baseline; justify-content: space-between; gap: 4px; line-height: 1; }
+.upop .upct { font: 600 0.72rem/1 var(--mono); font-variant-numeric: tabular-nums; color: var(--ink); white-space: nowrap; }
+.upop .upct.full { color: var(--muted); font-weight: 500; }
+.upop .upct.low { color: var(--warn); }
+.upop .upct.out { color: var(--bad); }
+.upop .unote { font-size: 0.64rem; line-height: 1; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .upop .unote.low, .upop .unote.out { font-weight: 600; }
 .upop .unote.low { color: var(--warn); }
 .upop .unote.out { color: var(--bad); }
+/* Popover bars fill with remaining quota so each bar matches its % left label. */
+.upop .ubar { display: block; height: 4px; border-radius: 999px; background: var(--line-strong); overflow: hidden; }
+.upop .ubar i { display: block; height: 100%; border-radius: 999px; background: var(--muted); opacity: 0.8; }
+.upop .ubar.cc i { background: var(--design); }
+.upop .ubar.ag i { background: var(--accent); }
+.upop .ubar.low { background: var(--warn-soft); }
+.upop .ubar.low i { background: var(--warn); opacity: 1; }
+.upop .ubar.out { height: 2px; margin: 1px 0; background: var(--bad); }
+.upop .ubar.out i { width: 0 !important; }
+.upop .urepos { display: flex; flex-wrap: wrap; gap: 4px 10px; padding: 0 8px 5px 31px; font-size: 0.66rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+.upop .urepos b { font-weight: 500; color: var(--ink); }
+.upop .upfoot { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 8px; background: var(--paper); border-top: 1px solid var(--line); }
+.wmenu .upop button.upfoot-btn { padding: 6px 8px; gap: 6px; border-radius: 7px; font-size: 0.74rem; font-weight: 500; color: var(--muted); }
+.wmenu .upop button.upfoot-btn:hover, .wmenu .upop button.upfoot-btn:focus-visible { background: var(--card); color: var(--ink); outline: none; }
+.upop .upcommit { font: 500 0.7rem/1 var(--mono); color: var(--muted); padding: 0 6px; }
+@media (max-width: 370px) {
+  .upop .uhead, .upop .urow { grid-template-columns: minmax(0, 1fr) 74px 74px; column-gap: 8px; }
+}
+@media (max-width: 320px) {
+  .upop .uhead, .upop .urow { grid-template-columns: minmax(0, 1fr) 62px 62px; column-gap: 6px; }
+}
 /* A bar fills with what is used, in its quota's color. */
 .meter { display: block; width: 40px; height: 4px; border-radius: 2px; background: var(--line-strong); overflow: hidden; }
 .meter i { display: block; height: 100%; background: var(--muted); }
@@ -455,7 +505,7 @@ button.proto.holding { box-shadow: 0 0 0 2px var(--card), 0 0 0 4px var(--accent
 }
 .chip.run, .tag.run, .modelchip.busy .mlabel, .reply.pending.working, .card .msg.pending.working,
 .outcome.busy, .rstat.busy, .when.saving, .tstatus.busy, .more.pending, .notice.loading, #notice,
-button.busy:not(.laptop):not(.modelchip), .rev.busy {
+button.busy:not(.modelchip), .rev.busy {
   position: relative;
   overflow: hidden;
   --line-op: 0.6;
@@ -463,7 +513,7 @@ button.busy:not(.laptop):not(.modelchip), .rev.busy {
 .chip.run::after, .tag.run::after, .modelchip.busy .mlabel::after, .reply.pending.working::after,
 .card .msg.pending.working::after, .outcome.busy::after, .rstat.busy::after, .when.saving::after,
 .tstatus.busy::after, .more.pending::after, .notice.loading::after, #notice::after,
-button.busy:not(.laptop):not(.modelchip)::after, .rev.busy::after {
+button.busy:not(.modelchip)::after, .rev.busy::after {
   content: "";
   position: absolute;
   left: 0;
@@ -490,9 +540,9 @@ button.busy:not(.laptop):not(.modelchip)::after, .rev.busy::after {
 .outcome.busy::after { animation-duration: 2.9s; }
 .tstatus.busy { --line-op: 0.48; }
 .when.saving, .more.pending, .notice.loading, #notice { --line-op: 0.55; }
-button.busy:not(.laptop):not(.modelchip) { cursor: progress; display: inline-flex; align-items: center; justify-content: center; gap: 6px; --line-op: 0.78; }
-button.busy:not(.laptop):not(.modelchip):disabled { opacity: 0.8; }
-button.busy:not(.laptop):not(.modelchip)::after { bottom: 2px; background: linear-gradient(90deg, transparent, currentColor 30%, currentColor 70%, transparent); }
+button.busy:not(.modelchip) { cursor: progress; display: inline-flex; align-items: center; justify-content: center; gap: 6px; --line-op: 0.78; }
+button.busy:not(.modelchip):disabled { opacity: 0.8; }
+button.busy:not(.modelchip)::after { bottom: 2px; background: linear-gradient(90deg, transparent, currentColor 30%, currentColor 70%, transparent); }
 button.round.busy::after { bottom: 3px; }
 .rev.busy { --line-op: 0.65; }
 .rev.busy::after { bottom: 0; background: linear-gradient(90deg, transparent, currentColor 30%, currentColor 70%, transparent); }
@@ -501,7 +551,7 @@ button.round.busy::after { bottom: 3px; }
   .chip.run::after, .tag.run::after, .modelchip.busy .mlabel::after, .reply.pending.working::after,
   .card .msg.pending.working::after, .outcome.busy::after, .rstat.busy::after, .when.saving::after,
   .tstatus.busy::after, .more.pending::after, .notice.loading::after, #notice::after,
-  button.busy:not(.laptop):not(.modelchip)::after, .rev.busy::after { animation: none; left: 15%; width: 70%; opacity: 0.28; }
+  button.busy:not(.modelchip)::after, .rev.busy::after { animation: none; left: 15%; width: 70%; opacity: 0.28; }
 }
 
 /* A command's result sits beside the control that sent it. A failure is
@@ -514,7 +564,6 @@ button.round.busy::after { bottom: 3px; }
 .composer > .outcome { margin: 0 4px 2px -4px; }
 .pushrow > .outcome { flex-basis: 100%; }
 .hstat { position: relative; }
-.hpop { position: absolute; left: 0; top: calc(100% + 8px); z-index: 5; margin: 0; padding: 6px 12px; border-radius: 10px; white-space: nowrap; font-size: 0.82rem; background: var(--card); border: 1px solid var(--line-strong); box-shadow: 0 6px 18px rgba(0, 0, 0, 0.12); }
 .sronly { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .when.saving { display: inline-flex; align-items: center; }
 .notice.loading, #notice { width: fit-content; padding-bottom: 3px; }

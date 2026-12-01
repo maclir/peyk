@@ -98,20 +98,19 @@ const wideQuery = matchMedia("(min-width: 1180px)");
 const wide = () => wideQuery.matches;
 document.documentElement.classList.toggle("wide", wide());
 const hstatEl = document.getElementById("hstat");
-const laptopEl = document.getElementById("laptop");
 const seenEl = document.getElementById("seen");
-const updateEl = document.getElementById("update");
 const usageEl = document.getElementById("usage");
+const usageStatusEl = usageEl.querySelector(".ustatus");
 const usagePopEl = document.getElementById("usagepop");
 const barEl = document.querySelector("header.bar");
 const homeEl = document.getElementById("home");
 const hpageEl = document.getElementById("hpage");
 const config = document.body.dataset.firebase;
-// A wide header has room for the revision beside the laptop; a narrow one
+// A wide header has room for the revision beside the status; a narrow one
 // leaves it in the footer.
 const footEl = document.querySelector("footer.foot");
 function placeRevision() {
-  if (wide()) laptopEl.after(revEl);
+  if (wide()) hstatEl.append(revEl);
   else footEl.append(revEl);
 }
 placeRevision();
@@ -136,10 +135,6 @@ function scrollHost() {
     ? { el: app, top: () => app.scrollTop, to: (o) => app.scrollTo(o), by: (o) => app.scrollBy(o) }
     : { el: document.documentElement, top: () => window.scrollY, to: (o) => window.scrollTo(o), by: (o) => window.scrollBy(o) };
 }
-// Checking for updates and updating start from the header, so their result
-// shows under it.
-const hpopEl = hstatEl.appendChild(Object.assign(document.createElement("p"), { className: "hpop", hidden: true }));
-hpopEl.setAttribute("role", "status");
 // A result drawn by a render is a new element each time, which screen readers
 // do not announce; this one region, never shown, says it once.
 const liveEl = document.body.appendChild(Object.assign(document.createElement("p"), { className: "sronly" }));
@@ -371,8 +366,10 @@ async function start(cfg) {
     const control = e.target.closest?.("a, button, [role=button]");
     if (control && !control.closest(".reply")) e.preventDefault();
   });
+  // Check composedPath rather than e.target.closest: a button inside the popover
+  // can trigger render() and detach itself before the click bubbles to document.
   document.addEventListener("click", (e) => {
-    if (state.menu && !e.target.closest(".wmenu")) { state.menu = null; render(); }
+    if (state.menu && !e.composedPath().some((n) => n.classList?.contains("wmenu"))) { state.menu = null; render(); }
   });
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && state.modelFor) { state.modelFor = null; state.modelFresh = null; render(); }
@@ -401,12 +398,14 @@ async function start(cfg) {
     state.user = null;
     if (!user) {
       hstatEl.hidden = true;
+      homeEl.classList.remove("on", "off", "has-update");
       notice("Sign in with the Google account that owns peyk.", h("button", { class: "primary", onclick: signIn }, "Sign in with Google"));
       return;
     }
     const token = await user.getIdTokenResult();
     if (!token.claims.owner) {
       hstatEl.hidden = true;
+      homeEl.classList.remove("on", "off", "has-update");
       notice(
         `${user.email} is signed in but is not the owner.`,
         h("p", { class: "hint" }, "On the laptop, run ", h("code", {}, `make owner EMAIL=${user.email}`), ", then sign in again."),
@@ -428,84 +427,152 @@ async function start(cfg) {
     const now = Date.now();
     const online = laptopOnline(state.laptop, now);
     hstatEl.hidden = false;
-    laptopEl.className = `laptop ${online ? "on" : "off"}`;
     const since = !online && state.laptop && state.laptop.seen_at ? ago(state.laptop.seen_at, now) : "";
     const seen = !since ? "" : since === "now" ? "seen just now" : `seen ${since} ago`;
     seenEl.textContent = seen;
-    const commit = state.version?.commit ? ` at ${state.version.commit}` : "";
-    laptopEl.setAttribute("aria-label", (online ? `Laptop online${commit}` : `Laptop offline${seen ? `, ${seen}` : ""}`) + ". Check for updates");
-    laptopEl.title = `Laptop ${online ? "online" : "offline"}${commit}. Tap to check for updates.`;
-    laptopEl.classList.toggle("busy", state.busy.has("check"));
     const behind = online ? state.version?.behind ?? 0 : 0;
-    updateEl.hidden = !behind;
-    updateEl.disabled = state.busy.has("update");
-    updateEl.textContent = state.busy.has("update") ? "Updating…" : "Update";
-    updateEl.setAttribute("aria-label", `Update the laptop: ${behind} new commit${behind === 1 ? "" : "s"}`);
-    const o = state.outcomes.get("update") ?? state.outcomes.get("check");
-    hpopEl.hidden = !o?.text;
-    hpopEl.textContent = o?.text ?? "";
-    toneOf(hpopEl, o?.tone ?? "");
-
-    renderUsage(now);
+    homeEl.classList.toggle("on", online);
+    homeEl.classList.toggle("off", !online);
+    homeEl.classList.toggle("has-update", behind > 0);
+    renderUsage(now, online, seen, behind);
   }
 
-  // The header stacks each quota's bars in one column: Claude Code's two
-  // windows, Antigravity's tightest pool for each window, then the month's
-  // Actions minutes. The popover lays them out as a table and names a number
-  // only where a quota runs low; each row opens that quota's own page.
-  function renderUsage(now) {
+  // The header stacks each quota's bars in one column beside the badged logo;
+  // opening it shows laptop status, updates, and the quota table together.
+  function renderUsage(now, online, seen, behind) {
     const claude = usageLeft(state.usage, now);
     const ag = antigravityLeft(state.usage, now);
     const gh = actionsLeft(state.actions, now);
     const any = Boolean(claude || ag || gh);
-    const open = state.menu === "usage" && any;
-    usageEl.hidden = !any;
+    const open = state.menu === "usage";
+    usageEl.hidden = false;
     usagePopEl.hidden = !open;
     usageEl.setAttribute("aria-expanded", String(open));
     const agTight = ag && tightest(ag);
     const lefts = [claude?.[0].left, claude?.[1].left, agTight?.[0].left, agTight?.[1].left, gh?.pct];
     usageEl.querySelectorAll(".meter").forEach((m, i) => meter(m, lefts[i]));
+    usageStatusEl.hidden = any;
+    if (!any) {
+      usageStatusEl.textContent = online ? "Online" : "Offline";
+      usageStatusEl.classList.toggle("off", !online);
+    }
     const minutes = (n) => n.toLocaleString("en-US");
     const windows = (ws) => ws.map((w) => `${w.label} ${w.left}% left`).join(", ");
+    const commit = state.version?.commit ? ` at ${state.version.commit}` : "";
+    const statusText = online ? `Laptop online${commit}` : `Laptop offline${seen ? `, ${seen}` : ""}`;
     const said = [
       claude && `Claude ${windows(claude)}`,
       ...(ag ?? []).map((p) => `Antigravity ${p.name} ${windows(p.windows)}`),
       gh && `Actions ${minutes(gh.left)} of ${minutes(gh.included)} minutes left`,
     ].filter(Boolean);
-    usageEl.setAttribute("aria-label", `Usage: ${said.join("; ")}`);
-    usageEl.title = said.join("\n");
+    usageEl.setAttribute("aria-label", said.length ? `${statusText}; Usage: ${said.join("; ")}` : statusText);
+    usageEl.title = [statusText, ...said].join("\n");
     if (!open) {
       usagePopEl.replaceChildren();
       return;
     }
-    // Under each bar is how long until it resets, in its state's color; a
-    // window with no reset ahead is whole and says nothing.
-    const cell = (left, resetsAt, kind, wide) => {
-      const s = quotaState(left);
-      return h("span", { class: `ucell${wide ? " wide" : ""}` }, meter(h("span", { class: `meter ${kind}` }, h("i")), left),
-        resetsAt ? h("span", { class: `unote ${s}`.trim() }, ago(now, resetsAt.getTime())) : null);
-    };
-    const windowCells = (ws, kind) => ws.map((w) => cell(w.left, w.resetsAt, kind));
-    const row = (href, kind, name, label, cells) => h("a", {
-      class: "urow", href, target: "_blank", rel: "noopener", "aria-label": label,
-      onclick: () => { state.menu = null; render(); },
-    }, h("span", { class: "uname" }, logo(kind), name), ...cells);
-    const parts = [h("span", { class: "uhead", "aria-hidden": "true" }, h("span"), h("span", {}, "5 hours"), h("span", {}, "Week"))];
-    if (claude) parts.push(row("https://claude.ai/settings/usage", "cc", "Claude Code", `Claude Code: ${windows(claude)}`, windowCells(claude, "cc")));
-    for (const p of ag ?? []) {
-      parts.push(row("https://antigravity.google/docs/cli/commands/usage", "ag", p.name, `Antigravity ${p.name}: ${windows(p.windows)}`, windowCells(p.windows, "ag")));
+
+    const workers = state.sessions.size;
+    const meta = online
+      ? [`${workers} worker${workers === 1 ? "" : "s"}`, state.version?.commit].filter(Boolean).join(" · ")
+      : (seen ? `Last ${seen}` : "Offline");
+    const outcome = state.outcomes.get("update") ?? state.outcomes.get("check");
+    const headParts = [
+      h("div", { class: "uphead-top" },
+        h("span", { class: "upbrand", "aria-hidden": "true" }, h("img", { src: "/static/icon.svg", alt: "", width: "16", height: "16" })),
+        h("div", { class: "uptitlewrap" },
+          h("div", { class: "uptitlerow" },
+            h("span", { class: "uptitle" }, "Peyk agent"),
+            h("span", { class: `upstat ${online ? "on" : "off"}` }, online ? "Online" : "Offline"),
+          ),
+          h("span", { class: "upmeta" }, meta),
+        ),
+      ),
+    ];
+    if (behind > 0) {
+      const updating = state.busy.has("update");
+      headParts.push(h("div", { class: "upbanner" },
+        h("span", {},
+          h("span", { class: "upbanner-title" }, `${behind} new commit${behind === 1 ? "" : "s"}`),
+          h("span", { class: "upbanner-sub" }, "on laptop"),
+        ),
+        busyButton("update", {
+          type: "button",
+          class: "upbanner-btn",
+          "aria-label": `Update the laptop: ${behind} new commit${behind === 1 ? "" : "s"}`,
+          onclick: updateLaptop,
+        }, updating ? "Updating…" : "Update"),
+      ));
     }
-    if (gh) {
-      if (claude || ag) parts.push(h("hr"));
-      parts.push(row("https://github.com/settings/billing", "gh", "Actions",
-        `GitHub Actions: ${minutes(gh.left)} of ${minutes(gh.included)} minutes left`,
-        [cell(gh.pct, gh.resetsAt, "gh", true)]));
+    if (outcome?.text) {
+      const p = h("p", { class: "upoutcome", role: "status" }, outcome.text);
+      toneOf(p, outcome.tone ?? "");
+      headParts.push(p);
     }
+
+    const parts = [h("div", { class: "uphead" }, ...headParts)];
+
+    if (any) {
+      const bar = (left, kind, s) => {
+        const fill = h("i");
+        fill.style.width = `${left}%`;
+        return h("span", { class: `ubar ${kind} ${s}`.trim() }, fill);
+      };
+      const cell = (left, resetsAt, kind, wide, valueText) => {
+        const s = quotaState(left);
+        const full = !wide && left === 100 && !resetsAt;
+        return h("span", { class: `ucell${wide ? " wide" : ""}` },
+          h("span", { class: "ucelltop" },
+            h("span", { class: `upct ${s}${full ? " full" : ""}`.trim() }, valueText ?? `${left}%`),
+            resetsAt ? h("span", { class: `unote ${s}`.trim() }, ago(now, resetsAt.getTime())) : null,
+          ),
+          bar(left, kind, s),
+        );
+      };
+      const windowCells = (ws, kind) => ws.map((w) => cell(w.left, w.resetsAt, kind));
+      const row = (href, kind, name, sub, label, cells) => h("a", {
+        class: "urow", href, target: "_blank", rel: "noopener", "aria-label": label,
+        onclick: () => { state.menu = null; render(); },
+      }, h("span", { class: "uname" }, logo(kind),
+        h("span", { class: "unamestack" },
+          h("span", { class: "ulabel" }, name),
+          sub ? h("span", { class: "usub" }, sub) : null,
+        )), ...cells);
+
+      const qParts = [h("span", { class: "uhead", "aria-hidden": "true" }, h("span", {}, "Remaining"), h("span", {}, "5 hours"), h("span", {}, "7 days"))];
+      if (claude) qParts.push(row("https://claude.ai/settings/usage", "cc", "Claude Code", null, `Claude Code: ${windows(claude)}`, windowCells(claude, "cc")));
+      for (const p of ag ?? []) {
+        qParts.push(row("https://antigravity.google/docs/cli/commands/usage", "ag", p.name, "Antigravity", `Antigravity ${p.name}: ${windows(p.windows)}`, windowCells(p.windows, "ag")));
+      }
+      if (gh) {
+        if (claude || ag) qParts.push(h("hr"));
+        qParts.push(row("https://github.com/settings/billing", "gh", "Actions", null,
+          `GitHub Actions: ${minutes(gh.left)} of ${minutes(gh.included)} minutes left`,
+          [cell(gh.pct, gh.resetsAt, "gh", true, `${minutes(gh.left)} / ${minutes(gh.included)} min`)]));
+        const repos = (gh.repos ?? []).filter((r) => r.minutes > 0).slice(0, 3);
+        if (repos.length) {
+          qParts.push(h("div", { class: "urepos" },
+            repos.map((r) => h("span", {}, h("b", {}, r.repo.split("/").pop()), ` ${minutes(r.minutes)}m`))));
+        }
+      }
+      parts.push(h("div", { class: "usect" }, ...qParts));
+    }
+
+    const checking = state.busy.has("check");
+    parts.push(h("div", { class: "upfoot" },
+      busyButton("check", {
+        type: "button",
+        class: "upfoot-btn",
+        onclick: checkForUpdates,
+      }, checking ? "Checking…" : "Check for updates"),
+      state.version?.commit ? h("span", { class: "upcommit" }, state.version.commit) : null,
+    ));
+
     usagePopEl.replaceChildren(...parts);
-    // The bars sit beside the logo, so a popover hung from them can pass the
-    // screen's right edge; shift it left to the page gutter instead.
+    // The trigger sits beside the logo, so a popover hung from it can pass the
+    // screen's right edge; shift it left to the 12px page gutter instead.
     usagePopEl.style.left = "";
-    const past = usagePopEl.getBoundingClientRect().right - (document.documentElement.clientWidth - 16);
+    const past = usagePopEl.getBoundingClientRect().right - (document.documentElement.clientWidth - 12);
     if (past > 0) usagePopEl.style.left = `${usagePopEl.offsetLeft - past}px`;
   }
 
@@ -761,16 +828,20 @@ async function start(cfg) {
     return h("button", { ...attrs, class: `${attrs.class ?? ""} busy`, disabled: "", "aria-busy": "true" }, ...children);
   }
 
-  // Tapping the laptop asks it to fetch its checkout; the version it then
-  // publishes says whether an update is waiting.
-  laptopEl.addEventListener("click", () => sendCommand("check", {}, "Check for updates", "check", (text, busy, tone) => {
-    if (tone === "ok") {
-      const n = state.version?.behind ?? 0;
-      text = n ? `${n} new commit${n === 1 ? "" : "s"} to update to` : "Up to date";
-    }
-    setOutcome("check", text, busy, tone);
-  }, null, { done: "Checked" }));
-  updateEl.addEventListener("click", () => sendCommand("update", {}, "Update", "update", undefined, null, { done: "Updated" }));
+  // Checking for updates asks the laptop to fetch its checkout; the version it
+  // then publishes says whether an update is waiting.
+  function checkForUpdates() {
+    sendCommand("check", {}, "Check for updates", "check", (text, busy, tone) => {
+      if (tone === "ok") {
+        const n = state.version?.behind ?? 0;
+        text = n ? `${n} new commit${n === 1 ? "" : "s"} to update to` : "Up to date";
+      }
+      setOutcome("check", text, busy, tone);
+    }, null, { done: "Checked" });
+  }
+  function updateLaptop() {
+    sendCommand("update", {}, "Update", "update", undefined, null, { done: "Updated" });
+  }
 
   // sendCommand signs the payload with this device's session key (push needs
   // none), stores it, and reports each step and what the laptop made of it
