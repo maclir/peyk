@@ -283,8 +283,12 @@ test.describe('signed in', () => {
     await expect(side.getByRole('heading', { name: 'Unpushed commits · 2' })).toBeVisible();
     await expect(side.locator('.facts')).not.toHaveAttribute('open');
     await expect(side.locator(':scope > :last-child')).toHaveClass(/facts/);
-    await expect(page.locator('#hstat #rev')).toBeVisible();
-    const revBox = await page.locator('#rev').evaluate((rev) => {
+    await expect(page.locator('footer.foot')).toHaveCount(0);
+    await expect(page.locator('#hstat > #rev')).toHaveCount(0);
+    await page.locator('#usage').click();
+    const widePop = page.getByRole('dialog', { name: 'Status and usage' });
+    await expect(widePop.locator('#rev')).toBeVisible();
+    const revBox = await widePop.locator('#rev').evaluate((rev) => {
       const before = rev.getBoundingClientRect();
       rev.classList.add('busy');
       const after = rev.getBoundingClientRect();
@@ -295,7 +299,7 @@ test.describe('signed in', () => {
     expect(revBox.dx).toBe(0);
     expect(revBox.dw).toBe(0);
     expect(revBox.line).toBe('hairline');
-    await expect(page.locator('footer.foot')).toBeHidden();
+    await page.keyboard.press('Escape');
     await expect(page.locator('#app .facts, #app .pushcard')).toHaveCount(0);
     await expect(side.locator('.task:not(.idea) .ttext')).toHaveText(['Wide queued']);
     await expect(side.locator('.task.idea .ititle')).toHaveText(['Wide idea']);
@@ -681,7 +685,9 @@ test.describe('signed in', () => {
     await put(page, `commands/${check.name.split('/').pop()}`, { ...plain(check.fields), status: 'done' });
     await expect(pop.locator('.upoutcome')).toHaveText('2 new commits to update to');
     await expect(page.locator('#home')).toHaveClass(/\bhas-update\b/);
-    await expect(pop.locator('.upcommit')).toHaveText('abc1234');
+    await expect(pop.locator('.upcommit')).toHaveCount(0);
+    await expect(pop.locator('.upmeta')).not.toContainText('abc1234');
+    await expect(page.locator('#usage')).toHaveAttribute('aria-label', /at abc1234/);
 
     await passkeyOn(page);
     await pop.getByRole('button', { name: 'Update the laptop: 2 new commits' }).click();
@@ -2424,6 +2430,44 @@ test.describe('signed in', () => {
     await page.request.delete(`${FIRESTORE}/ideas/draft-idea`, { headers: admin });
     await page.request.delete(`${FIRESTORE}/sessions/dq`, { headers: admin });
   });
+
+  test('the status popover checks the deployed revision on tap and reloads when another is deployed', async () => {
+    const deployed = (await (await page.request.get('/version')).json()).revision;
+    let checks = 0;
+    // context.route also sees the request when the service worker makes it.
+    await page.context().route('**/version', (route) => { checks++; return route.fallback(); });
+    try {
+      await page.goto('/');
+      await expect(page.locator('footer.foot')).toHaveCount(0);
+      await page.locator('#usage').click();
+      const pop = page.getByRole('dialog', { name: 'Status and usage' });
+      const rev = pop.locator('#rev');
+      await expect(rev).toHaveText(deployed);
+      await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+      expect(checks).toBe(0);
+
+      await rev.click();
+      await expect.poll(() => checks).toBe(1);
+      await expect(rev).toBeEnabled();
+      await expect(rev).not.toHaveClass(/stale/);
+      await expect(rev).toHaveText(deployed);
+
+      await page.context().unroute('**/version');
+      await page.context().route('**/version', (route) => route.fulfill({ json: { revision: 'f00dfee' } }));
+      await rev.click();
+      await expect(rev).toHaveClass(/stale/);
+      await page.evaluate(() => caches.open('peyk-old').then((c) => c.put('/x', new Response('x'))));
+
+      await page.context().unroute('**/version');
+      await Promise.all([page.waitForEvent('load'), rev.click()]);
+      await page.locator('#usage').click();
+      await expect(pop.locator('#rev')).not.toHaveClass(/stale/);
+      expect(await page.evaluate(() => caches.has('peyk-old'))).toBe(false);
+      await page.keyboard.press('Escape');
+    } finally {
+      await page.context().unroute('**/version');
+    }
+  });
 });
 
 // Strips Firestore's typed values back to plain ones for a rewrite.
@@ -2453,33 +2497,4 @@ test('opens with no signal and says so', async ({ browser }) => {
   await expect(page.getByRole('heading', { name: 'Offline' })).toBeVisible();
 
   await context.close();
-});
-
-test('the footer checks the deployed revision on tap and reloads when another is deployed', async ({ page }) => {
-  const deployed = (await (await page.request.get('/version')).json()).revision;
-  let checks = 0;
-  // context.route also sees the request when the service worker makes it.
-  await page.context().route('**/version', (route) => { checks++; return route.fallback(); });
-  await page.goto('/');
-  const rev = page.locator('#rev');
-  await expect(rev).toHaveText(deployed);
-  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
-  expect(checks).toBe(0);
-
-  await rev.click();
-  await expect.poll(() => checks).toBe(1);
-  await expect(rev).toBeEnabled();
-  await expect(rev).not.toHaveClass(/stale/);
-  await expect(rev).toHaveText(deployed);
-
-  await page.context().unroute('**/version');
-  await page.context().route('**/version', (route) => route.fulfill({ json: { revision: 'f00dfee' } }));
-  await rev.click();
-  await expect(rev).toHaveClass(/stale/);
-  await page.evaluate(() => caches.open('peyk-old').then((c) => c.put('/x', new Response('x'))));
-
-  await page.context().unroute('**/version');
-  await Promise.all([page.waitForEvent('load'), rev.click()]);
-  await expect(rev).not.toHaveClass(/stale/);
-  expect(await page.evaluate(() => caches.has('peyk-old'))).toBe(false);
 });

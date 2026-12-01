@@ -320,7 +320,6 @@ const pageHTML = `<!doctype html>
 <body data-firebase="{{.}}">
 <header class="bar"><div class="hglobal"><h1><a id="home" href="/app/#" aria-label="peyk"><svg class="homeback" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg><span class="logowrap"><img src="/static/icon.svg" alt="" width="24" height="24"></span></a></h1><div id="hstat" class="hstat"><div class="wmenu"><button id="usage" class="usage" type="button" aria-haspopup="dialog" aria-expanded="false" hidden><span class="meter cc"><i></i></span><span class="meter cc"><i></i></span><span class="meter ag"><i></i></span><span class="meter ag"><i></i></span><span class="meter gh"><i></i></span><span class="ustatus" hidden></span></button><div id="usagepop" class="pop upop" role="dialog" aria-label="Status and usage" hidden></div></div><span id="seen" class="seen"></span></div></div><div id="hpage" class="hpage"></div></header>
 <div id="panes"><aside id="rail" aria-label="Workers" hidden></aside><main id="app"><p class="notice" id="notice">Loading…</p></main><aside id="side" aria-label="Project" hidden></aside></div>
-<footer class="foot"><button id="rev" class="rev" type="button" title="Check for a newer revision"></button></footer>
 <script type="module" src="/static/app.js"></script></body></html>`
 
 // color-scheme is what tells the browser to draw the surfaces this stylesheet

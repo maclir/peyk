@@ -108,7 +108,11 @@ a, button { }
 .upop .upfoot { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 8px; background: var(--paper); border-top: 1px solid var(--line); }
 .wmenu .upop button.upfoot-btn { padding: 6px 8px; gap: 6px; border-radius: 7px; font-size: 0.74rem; font-weight: 500; color: var(--muted); }
 .wmenu .upop button.upfoot-btn:hover, .wmenu .upop button.upfoot-btn:focus-visible { background: var(--card); color: var(--ink); outline: none; }
-.upop .upcommit { font: 500 0.7rem/1 var(--mono); color: var(--muted); padding: 0 6px; }
+.wmenu .upop button.rev { position: relative; display: inline-flex; align-items: center; justify-content: center; padding: 6px 8px; border-radius: 7px; font: 500 0.7rem/1 var(--mono); color: var(--muted); cursor: pointer; }
+.wmenu .upop button.rev:hover, .wmenu .upop button.rev:focus-visible { background: var(--card); color: var(--ink); outline: none; }
+.wmenu .upop button.rev:disabled { cursor: progress; opacity: 1; }
+.wmenu .upop button.rev.stale { color: var(--warn); background: var(--warn-soft); }
+.wmenu .upop button.rev.stale:focus-visible { outline: 2px solid var(--warn); outline-offset: 1px; }
 @media (max-width: 370px) {
   .upop .uhead, .upop .urow { grid-template-columns: minmax(0, 1fr) 74px 74px; column-gap: 8px; }
 }
@@ -587,11 +591,6 @@ button.danger { background: var(--bad); border-color: var(--bad); color: var(--c
 [data-tone="warn"] { color: var(--warn); }
 [data-tone="bad"] { color: var(--bad); }
 
-.foot { display: flex; justify-content: center; margin-top: 2rem; }
-.rev { position: relative; font: 12px var(--mono); color: var(--none); background: none; border: 0; padding: .25rem .5rem; border-radius: 6px; cursor: pointer; }
-.rev:disabled { cursor: progress; opacity: 1; }
-.rev.stale { color: var(--warn); background: var(--warn-soft); cursor: pointer; }
-
 /* Ideation: the composer's lenses, a task's tag, and the ideas a run filed. */
 .ideatepanel { display: flex; flex-direction: column; gap: 8px; padding: 2px 0 4px; }
 .ideatepanel .proj-lenses { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 7px 8px; border-radius: 14px; background: var(--warn-tray); border: 1px solid var(--warn-ring); }
@@ -639,7 +638,6 @@ html.wide #side .panehead { display: flex; align-items: center; margin: 6px 2px 
 html.wide #side .facts { margin: 0; }
 html.wide #app { flex: 1 1 auto; min-width: 0; overflow-x: hidden; padding: 0 4px 12px; margin-bottom: 0; }
 html.wide #app .composer { margin-inline: 0; }
-html.wide .foot { display: none; }
 /* The shown worker's head sticks to the top of its scrolling column and the
    conversation bar sticks below it. */
 html.wide .dhead { position: sticky; top: 0; z-index: 3; margin-top: -4px; padding: 4px 0 8px; background: var(--bg); box-shadow: -4px 0 var(--bg), 4px 0 var(--bg); }

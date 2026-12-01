@@ -49,13 +49,18 @@ navigator.serviceWorker?.addEventListener("message", (e) => {
   else window.dispatchEvent(new HashChangeEvent("hashchange"));
 });
 
-// The footer names the revision this page's code came from, which the worker
-// may have served from its cache. Tapping it asks the server which revision is
-// deployed; when another one is, it turns yellow, and tapping it then drops
-// the cached shell before reloading, since a plain reload would be answered
-// from that same cache.
-const revEl = document.getElementById("rev");
-revEl.textContent = revision;
+// The status popover footer names the revision this page's code came from,
+// which the worker may have served from its cache. Tapping it asks the server
+// which revision is deployed; when another one is, it turns yellow, and tapping
+// it then drops the cached shell before reloading, since a plain reload would
+// be answered from that same cache.
+const revEl = Object.assign(document.createElement("button"), {
+  id: "rev",
+  className: "rev",
+  type: "button",
+  title: "Check for a newer revision",
+  textContent: revision,
+});
 function revBusy(busy) {
   revEl.disabled = busy;
   revEl.toggleAttribute("aria-busy", busy);
@@ -73,7 +78,7 @@ async function checkRevision() {
       }
     }
   } catch {
-    // Offline: the deployed revision is unknown, so the footer claims nothing.
+    // Offline: the deployed revision is unknown, so the revision button claims nothing.
   }
   revBusy(false);
 }
@@ -106,14 +111,6 @@ const barEl = document.querySelector("header.bar");
 const homeEl = document.getElementById("home");
 const hpageEl = document.getElementById("hpage");
 const config = document.body.dataset.firebase;
-// A wide header has room for the revision beside the status; a narrow one
-// leaves it in the footer.
-const footEl = document.querySelector("footer.foot");
-function placeRevision() {
-  if (wide()) hstatEl.append(revEl);
-  else footEl.append(revEl);
-}
-placeRevision();
 // On a wide window the shown worker's head stays at the top of its column, so
 // the conversation bar sticks below it. A render replaces the head, so each
 // render observes the new one.
@@ -386,7 +383,6 @@ async function start(cfg) {
   wideQuery.addEventListener("change", () => {
     document.documentElement.classList.toggle("wide", wide());
     if (wide()) window.scrollTo(0, 0);
-    placeRevision();
     if (wide() && inboxSheet?.open) closeLayer("inbox");
     render();
   });
@@ -474,7 +470,7 @@ async function start(cfg) {
 
     const workers = state.sessions.size;
     const meta = online
-      ? [`${workers} worker${workers === 1 ? "" : "s"}`, state.version?.commit].filter(Boolean).join(" · ")
+      ? `${workers} worker${workers === 1 ? "" : "s"}`
       : (seen ? `Last ${seen}` : "Offline");
     const outcome = state.outcomes.get("update") ?? state.outcomes.get("check");
     const headParts = [
@@ -565,7 +561,7 @@ async function start(cfg) {
         class: "upfoot-btn",
         onclick: checkForUpdates,
       }, checking ? "Checking…" : "Check for updates"),
-      state.version?.commit ? h("span", { class: "upcommit" }, state.version.commit) : null,
+      revEl,
     ));
 
     usagePopEl.replaceChildren(...parts);
