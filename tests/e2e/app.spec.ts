@@ -2268,6 +2268,14 @@ test.describe('signed in', () => {
     const pending = page.locator('.reply.pending.prog');
     await expect(pending.locator('.pstep')).toHaveCount(3);
     await expect(pending.locator('.pstep.in_progress')).toContainText('Run full test suite');
+    await expect(pending.locator('.pstep.pending')).toHaveCSS('flex-direction', 'row');
+    const stepFonts = await pending.evaluate((el) => ({
+      done: getComputedStyle(el.querySelector('.pstep.done')!).fontFamily,
+      pending: getComputedStyle(el.querySelector('.pstep.pending')!).fontFamily,
+      thinking: getComputedStyle(el.querySelector('.pthink')!).fontFamily,
+    }));
+    expect(stepFonts.pending).toBe(stepFonts.done);
+    expect(stepFonts.thinking).toBe(stepFonts.done);
     await expect(pending.locator('.pthink')).toHaveText('Executing the full suite to verify sleep assertions across restarts.');
     await expect(pending.locator('.ptool')).toHaveText('Running · Run full test suite');
 

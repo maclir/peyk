@@ -137,7 +137,7 @@ func TestSingleRefreshReadsEachTranscriptTailAtMostOnce(t *testing.T) {
 
 	// Antigravity session waiting on ask_question (activity resolves to "waiting", Backgrounded skipped).
 	workAgAsk := "/c/ag-ask"
-	agAskStep := `{"step_index": 1, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "created_at": "2026-11-29T11:57:00Z", "tool_calls": [{"name": "ask_question", "args": {}}]}`
+	agAskStep := `{"step_index": 1, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "created_at": "2026-11-29T11:57:00Z", "tool_calls": [{"name": "ask_question", "args": {"questions": "[{\"is_multi_select\":false,\"options\":[\"Dismiss\",\"Delete\"],\"question\":\"Clear how?\"}]"}}]}`
 	agAskTr := writeConversation(t, app, workAgAsk, "ag-ask", []string{agyPrompt, agAskStep}, nil)
 	agAskPath := antigravityTranscript(agAskTr)
 
@@ -245,6 +245,9 @@ func TestSingleRefreshReadsEachTranscriptTailAtMostOnce(t *testing.T) {
 		}
 		if !reflect.DeepEqual(snap.Question, expected.Question) {
 			t.Errorf("session %s: question = %+v, want %+v", snap.ID, snap.Question, expected.Question)
+		}
+		if snap.ID == "88888888aaaa" && (snap.Question == nil || len(snap.Question.Items) != 1 || snap.Question.Items[0].Question != "Clear how?") {
+			t.Errorf("session %s: question = %+v, want parsed Antigravity ask_question", snap.ID, snap.Question)
 		}
 		if !reflect.DeepEqual(snap.Progress, expected.Progress) {
 			t.Errorf("session %s: progress = %+v, want %+v", snap.ID, snap.Progress, expected.Progress)

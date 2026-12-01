@@ -41,6 +41,13 @@ type lensFinder interface {
 	Lenses(dir string) []idea.Lens
 }
 
+// antigravityIdleChecker checks whether a working Antigravity session's pane
+// has returned to its idle prompt (for example after an error that Antigravity
+// did not write to transcript.jsonl).
+type antigravityIdleChecker interface {
+	AntigravityIdle(ctx context.Context, id string) bool
+}
+
 // Watcher follows the working directories of the published sessions.
 type Notifier interface {
 	Notify(context.Context, []notify.Note) error
@@ -251,6 +258,9 @@ func (a *Agent) Refresh(ctx context.Context) error {
 			if s.Tool == session.Antigravity {
 				if s.Transcript.AppDir != "" {
 					add(filepath.Join(s.Transcript.AppDir, "cache"))
+					if s.State == session.Working {
+						add(filepath.Join(s.Transcript.AppDir, "conversations"))
+					}
 					if s.Transcript.ID != "" {
 						add(filepath.Join(s.Transcript.AppDir, "brain", s.Transcript.ID))
 					}
@@ -662,7 +672,7 @@ func (a *Agent) RefreshReplies(ctx context.Context) error {
 			return a.Refresh(ctx)
 		}
 		if s.Tool == session.Antigravity {
-			moved, ex := a.antigravityMoved(s)
+			moved, ex := a.antigravityMoved(ctx, s)
 			if moved {
 				return a.Refresh(ctx)
 			}
@@ -690,11 +700,12 @@ func (a *Agent) RefreshReplies(ctx context.Context) error {
 }
 
 // antigravityMoved reports whether an Antigravity session switched
-// conversations or got a new prompt or reply since the last refresh.
+// conversations, opened a question, returned to its idle prompt after an
+// unlogged error, or got a new prompt or reply since the last refresh.
 // Antigravity has no hook pinging the agent on turn boundaries, so a
-// transcript or cache write triggers a full refresh only when one of those
-// changed, ignoring mid-turn tool steps.
-func (a *Agent) antigravityMoved(s session.Snapshot) (bool, exchangeResult) {
+// transcript, cache, or conversation DB write triggers a full refresh only
+// when one of those changed, ignoring mid-turn tool steps.
+func (a *Agent) antigravityMoved(ctx context.Context, s session.Snapshot) (bool, exchangeResult) {
 	if latest := laptop.LatestAntigravityConversation(s.Transcript.AppDir, s.Transcript.Workdir); latest != "" && latest != s.Transcript.ID {
 		if c, ok := a.clears[s.ID]; !ok || latest != c.stale {
 			return true, exchangeResult{}
@@ -703,9 +714,19 @@ func (a *Agent) antigravityMoved(s session.Snapshot) (bool, exchangeResult) {
 	if s.State != session.NeedsInput && laptop.AntigravityAsking(s.Transcript) {
 		return true, exchangeResult{}
 	}
+	if s.State == session.NeedsInput && s.Question == nil && laptop.PendingQuestion(s.Transcript) != nil {
+		return true, exchangeResult{}
+	}
 	reply, prompt, model := a.Collect.Exchange(s.Transcript)
-	moved := !sameMessage(reply, s.Message) || !sameMessage(prompt, s.Prompt)
-	return moved, exchangeResult{reply: reply, prompt: prompt, model: model}
+	if !sameMessage(reply, s.Message) || !sameMessage(prompt, s.Prompt) {
+		return true, exchangeResult{reply: reply, prompt: prompt, model: model}
+	}
+	if s.State == session.Working {
+		if chk, ok := a.Collect.(antigravityIdleChecker); ok && chk.AntigravityIdle(ctx, s.ID) {
+			return true, exchangeResult{}
+		}
+	}
+	return false, exchangeResult{reply: reply, prompt: prompt, model: model}
 }
 
 func sameMessage(a, b *session.Message) bool {

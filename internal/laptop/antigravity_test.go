@@ -291,6 +291,9 @@ func TestAnAntigravitySessionStatusIsDerivedFromItsTranscriptAndPaneThoughAoeSay
 	agyAsk := `{"step_index": 1, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "tool_calls": [{"name": "ask_question", "args": {}}]}`
 	runningPane := "⣿ Running command... 14s\n└ Tip: Use /skills\n────────\n>\n────────\nesc to cancel   auto · Gemini 4 Neon · high\n"
 	approvalPane := "Allow running command?\n1. Allow once\n2. Deny\n"
+	quotaErrorPane := "● Edited 1 file (antigravity.go) (ctrl+o to expand)\n\n⚠ Individual quota reached. Please upgrade your subscription.\nError ID: 7968de79-645d-4ded-bae6-9ffb471163f6-163\n\n────────\n>\n────────\n? for shortcuts\n"
+	idlePane := "● Edited 1 file (antigravity.go) (ctrl+o to expand)\n\n────────\n>\n────────\n? for shortcuts\n"
+	staleErrorPane := "⚠ Old error\n● Edited 1 file (antigravity.go) (ctrl+o to expand)\n\n────────\n>\n────────\n? for shortcuts\n"
 	tests := []struct {
 		name  string
 		lines []string
@@ -303,6 +306,10 @@ func TestAnAntigravitySessionStatusIsDerivedFromItsTranscriptAndPaneThoughAoeSay
 		{"a tool call running in the pane", []string{agyPrompt, agyTool}, runningPane, session.Working},
 		{"a tool call awaiting approval", []string{agyPrompt, agyTool}, approvalPane, session.NeedsInput},
 		{"an ask_question tool call", []string{agyPrompt, agyAsk}, runningPane, session.NeedsInput},
+		{"a turn aborted by a quota error in the pane", []string{agyPrompt, agyTool, agyResult}, quotaErrorPane, session.Error},
+		{"a turn cancelled back to idle prompt in the pane", []string{agyPrompt, agyTool, agyResult}, idlePane, session.Idle},
+		{"a previous turn error above a new action is idle", []string{agyPrompt, agyTool, agyResult}, staleErrorPane, session.Idle},
+		{"a tool call aborted by an error in the pane", []string{agyPrompt, agyTool}, quotaErrorPane, session.Error},
 	}
 	for _, tt := range tests {
 		paneText = tt.pane
@@ -369,5 +376,69 @@ func TestAntigravityProgressReadsStepsThinkingAndToolInCurrentTurn(t *testing.T)
 	p = Progress(tr)
 	if p == nil || p.Tool != "run_command" || p.Detail != "Check git status" || p.Thinking != "Tests passed, checking git status." || len(p.Steps) != 2 {
 		t.Fatalf("after subsequent step: progress = %+v", p)
+	}
+}
+
+func TestAntigravityPendingQuestionReadsOpenAndTruncatedDialogs(t *testing.T) {
+	app := t.TempDir()
+	askAt := time.Date(2026, 11, 29, 23, 42, 10, 0, time.UTC)
+	askStep := `{"step_index": 37, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "created_at": "2026-11-29T23:42:10Z", "tool_calls": [{"name": "ask_question", "args": {"questions": "[{\"is_multi_select\":false,\"options\":[\"(Recommended) Dismiss\",\"Delete\"],\"question\":\"How should they be cleared?\"},{\"is_multi_select\":true,\"options\":[\"Unit\",\"E2E\"],\"question\":\"Which suites?\"}]"}}]}`
+	tr := writeConversation(t, app, "/c/peyk", "conv-q", []string{agyPrompt, askStep}, nil)
+	q := PendingQuestion(tr)
+	if q == nil || q.ID != "37" || !q.At.Equal(askAt) || len(q.Items) != 2 {
+		t.Fatalf("PendingQuestion = %+v", q)
+	}
+	if q.Items[0].Question != "How should they be cleared?" || q.Items[0].MultiSelect || len(q.Items[0].Options) != 2 || q.Items[0].Options[0].Label != "(Recommended) Dismiss" {
+		t.Fatalf("item 0 = %+v", q.Items[0])
+	}
+	if q.Items[1].Question != "Which suites?" || !q.Items[1].MultiSelect || len(q.Items[1].Options) != 2 || q.Items[1].Options[1].Label != "E2E" {
+		t.Fatalf("item 1 = %+v", q.Items[1])
+	}
+
+	// Truncated tool_calls in transcript.jsonl falls back to transcript_full.jsonl (where questions is an array).
+	cutAsk := `{"step_index": 37, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "created_at": "2026-11-29T23:42:10Z", "truncated_fields": ["tool_calls"], "tool_calls": [{"name": "ask_question", "args": {"questions": "[{\"question\":\"How should"}}]}`
+	fullAsk := `{"step_index": 37, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "created_at": "2026-11-29T23:42:10Z", "tool_calls": [{"name": "ask_question", "args": {"questions": [{"is_multi_select": false, "options": ["Dismiss", "Delete"], "question": "How should they be cleared?"}]}}]}`
+	tr = writeConversation(t, app, "/c/peyk", "conv-cut", []string{agyPrompt, cutAsk}, []string{fullAsk})
+	q = PendingQuestion(tr)
+	if q == nil || q.ID != "37" || len(q.Items) != 1 || q.Items[0].Question != "How should they be cleared?" || len(q.Items[0].Options) != 2 {
+		t.Fatalf("truncated PendingQuestion = %+v", q)
+	}
+
+	// Once a follow-up step lands, the question is no longer pending.
+	answered := `{"step_index": 38, "source": "MODEL", "type": "GENERIC", "status": "DONE", "created_at": "2026-11-29T23:43:20Z", "content": "A1: Dismiss"}`
+	tr = writeConversation(t, app, "/c/peyk", "conv-q", []string{agyPrompt, askStep, answered}, nil)
+	if q := PendingQuestion(tr); q != nil {
+		t.Fatalf("after answer: PendingQuestion = %+v, want nil", q)
+	}
+}
+
+func TestAntigravityOutcomeDistinguishesPendingAnsweredAndCancelled(t *testing.T) {
+	app := t.TempDir()
+	askStep := `{"step_index": 37, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "tool_calls": [{"name": "ask_question", "args": {"questions": "[{\"question\":\"Pick?\",\"options\":[\"A\",\"B\"]}]"}}]}`
+	after := `{"step_index": 39, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "content": "Continuing."}`
+
+	tr := writeConversation(t, app, "/c/peyk", "conv-o", []string{agyPrompt, askStep}, nil)
+	if done, refused := Outcome(tr, "37"); done || refused {
+		t.Fatalf("open: done=%v refused=%v, want false false", done, refused)
+	}
+
+	answered := `{"step_index": 38, "source": "MODEL", "type": "GENERIC", "status": "DONE", "content": "Created At: ...\nA1: Cancel the build"}`
+	tr = writeConversation(t, app, "/c/peyk", "conv-o", []string{agyPrompt, askStep, answered, after}, nil)
+	if done, refused := Outcome(tr, "37"); !done || refused {
+		t.Fatalf("answered: done=%v refused=%v, want true false", done, refused)
+	}
+
+	for _, tc := range []struct {
+		name string
+		line string
+	}{
+		{"cancelled message", `{"step_index": 38, "source": "MODEL", "type": "GENERIC", "status": "DONE", "content": "❌ AskQuestion cancelled by user"}`},
+		{"step canceled message", `{"step_index": 38, "source": "MODEL", "type": "GENERIC", "status": "DONE", "content": "Step was canceled"}`},
+		{"cancelled status", `{"step_index": 38, "source": "MODEL", "type": "GENERIC", "status": "CANCELLED", "content": ""}`},
+	} {
+		tr = writeConversation(t, app, "/c/peyk", "conv-o", []string{agyPrompt, askStep, tc.line, after}, nil)
+		if done, refused := Outcome(tr, "37"); !done || !refused {
+			t.Errorf("%s: done=%v refused=%v, want true true", tc.name, done, refused)
+		}
 	}
 }

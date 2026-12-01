@@ -156,8 +156,11 @@ func (v *transcriptView) exchange() (reply, prompt *session.Message, model strin
 }
 
 func (v *transcriptView) pendingQuestion() *session.Question {
-	if v.t.ID == "" || v.t.Tool == session.Antigravity {
+	if v.t.ID == "" {
 		return nil
+	}
+	if v.t.Tool == session.Antigravity {
+		return antigravityPendingQuestionLines(v.t, v.primaryLines())
 	}
 	return pendingQuestionInLines(v.primaryLines())
 }
@@ -616,6 +619,9 @@ func pendingQuestionInLines(lines [][]byte) *session.Question {
 func Outcome(t session.Transcript, id string) (done, refused bool) {
 	if t.ID == "" {
 		return false, false
+	}
+	if t.Tool == session.Antigravity {
+		return antigravityOutcome(t, id)
 	}
 	line := resultLine(tail(filepath.Join(t.Dir, t.ID+".jsonl")), id)
 	return line != nil, bytes.Contains(line, []byte(`"is_error":true`))

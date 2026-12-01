@@ -219,10 +219,10 @@ button.nnmore { align-self: flex-start; border: 0; background: none; padding: 4p
 .phead { display: flex; align-items: center; gap: 8px; }
 .phead h3 { margin: 0; font-size: 0.9rem; }
 .phead button { padding: 6px 14px; border-radius: 999px; font-size: 0.85rem; }
-.pending { list-style: none; padding: 0; margin: 0; font: 0.8rem var(--mono); display: flex; flex-direction: column; gap: 4px; }
-.pending li { overflow-wrap: anywhere; }
-.pending code { background: none; padding: 0; color: var(--accent); }
-.pending .when { margin-left: 6px; }
+.pushcard .pending { list-style: none; padding: 0; margin: 0; font: 0.8rem var(--mono); display: flex; flex-direction: column; gap: 4px; }
+.pushcard .pending li { overflow-wrap: anywhere; }
+.pushcard .pending code { background: none; padding: 0; color: var(--accent); }
+.pushcard .pending .when { margin-left: 6px; }
 .when { color: var(--muted); font-weight: 400; }
 /* The count sits beside the tray, as on the Inbox tab, so it never covers the icon. */
 button.tool.inboxbtn { width: auto; min-width: 40px; padding: 0 8px; gap: 4px; }

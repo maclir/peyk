@@ -110,6 +110,7 @@ type step struct {
 	Index     json.Number `json:"step_index"`
 	Source    string      `json:"source"`
 	Type      string      `json:"type"`
+	Status    string      `json:"status"`
 	Model     string      `json:"model"`
 	CreatedAt time.Time   `json:"created_at"`
 	Content   string      `json:"content"`
@@ -315,19 +316,135 @@ func AntigravityAsking(t session.Transcript) bool {
 	return status == "waiting" && !toolCall
 }
 
-// antigravityRunning reports whether an Antigravity session's tmux pane shows
-// an active spinner and "esc to cancel", meaning a tool call is running
-// rather than waiting on an approval prompt.
-func (a Aoe) antigravityRunning(ctx context.Context, id string) bool {
+// antigravityPendingQuestionLines returns the open ask_question dialog when the
+// transcript's last step is an unanswered ask_question call. When tool_calls was
+// clipped in transcript.jsonl, it reads the unclipped step from transcript_full.jsonl.
+func antigravityPendingQuestionLines(t session.Transcript, lines [][]byte) *session.Question {
+	for i := len(lines) - 1; i >= 0; i-- {
+		var s step
+		if json.Unmarshal(lines[i], &s) != nil {
+			continue
+		}
+		if s.Source != "MODEL" || s.Type != "PLANNER_RESPONSE" || len(s.ToolCalls) == 0 || s.Index.String() == "" {
+			return nil
+		}
+		hasAsk := false
+		for _, c := range s.ToolCalls {
+			if c.Name == "ask_question" {
+				hasAsk = true
+				break
+			}
+		}
+		if !hasAsk {
+			return nil
+		}
+		calls := s.ToolCalls
+		if contains(s.Truncated, "tool_calls") {
+			if full, ok := fullStep(t, s.Index.String()); ok {
+				calls = full.ToolCalls
+			}
+		}
+		for _, c := range calls {
+			if c.Name != "ask_question" {
+				continue
+			}
+			items := parseAntigravityQuestions(c.Args["questions"])
+			if len(items) == 0 {
+				return nil
+			}
+			return &session.Question{ID: s.Index.String(), At: s.CreatedAt, Items: items}
+		}
+		return nil
+	}
+	return nil
+}
+
+func parseAntigravityQuestions(raw json.RawMessage) []session.QuestionItem {
+	if len(raw) == 0 {
+		return nil
+	}
+	var inner string
+	if json.Unmarshal(raw, &inner) == nil {
+		raw = []byte(inner)
+	}
+	var rawQs []struct {
+		Question      string   `json:"question"`
+		Options       []string `json:"options"`
+		IsMultiSelect bool     `json:"is_multi_select"`
+	}
+	if json.Unmarshal(raw, &rawQs) != nil {
+		return nil
+	}
+	items := make([]session.QuestionItem, 0, len(rawQs))
+	for _, rq := range rawQs {
+		q := strings.TrimSpace(rq.Question)
+		if q == "" {
+			continue
+		}
+		opts := make([]session.Option, 0, len(rq.Options))
+		for _, o := range rq.Options {
+			if label := strings.TrimSpace(o); label != "" {
+				opts = append(opts, session.Option{Label: label})
+			}
+		}
+		items = append(items, session.QuestionItem{
+			Question:    q,
+			MultiSelect: rq.IsMultiSelect,
+			Options:     opts,
+		})
+	}
+	return items
+}
+
+// antigravityOutcome reports whether the ask_question step identified by id
+// has a follow-up result step, and whether that result was a cancellation.
+func antigravityOutcome(t session.Transcript, id string) (done, refused bool) {
+	lines := tail(antigravityTranscript(t))
+	found := false
+	for _, line := range lines {
+		var s step
+		if json.Unmarshal(line, &s) != nil {
+			continue
+		}
+		if !found {
+			if s.Index.String() == id {
+				found = true
+			}
+			continue
+		}
+		return true, isAntigravityCancel(s)
+	}
+	return false, false
+}
+
+func isAntigravityCancel(s step) bool {
+	return s.Status == "CANCELLED" ||
+		s.Status == "CANCELED" ||
+		s.Status == "ERROR" ||
+		strings.Contains(s.Content, "AskQuestion cancelled by user") ||
+		strings.Contains(s.Content, "Step was canceled")
+}
+
+func (a Aoe) antigravityPane(ctx context.Context, id string) ([]byte, bool) {
 	pane, err := a.pane(ctx, id)
 	if err != nil {
-		return false
+		return nil, false
 	}
 	screen, err := a.Run(ctx, "", "tmux", "capture-pane", "-p", "-t", pane)
 	if err != nil {
-		return false
+		return nil, false
 	}
-	return antigravityPaneRunning(screen)
+	return screen, true
+}
+
+// antigravityIdle reports whether an Antigravity session's tmux pane is back at
+// its idle prompt, and whether an error banner sits directly above the prompt.
+func (a Aoe) antigravityIdle(ctx context.Context, id string) (idle, errored bool) {
+	screen, ok := a.antigravityPane(ctx, id)
+	if !ok {
+		return false, false
+	}
+	return antigravityPaneIdle(screen)
 }
 
 func antigravityPaneRunning(screen []byte) bool {
@@ -351,6 +468,64 @@ func antigravityPaneRunning(screen []byte) bool {
 		}
 	}
 	return hasCancel && hasSpinner
+}
+
+// antigravityPaneIdle reports whether screen positively shows Antigravity's
+// idle prompt ("? for shortcuts" without "esc to cancel"), and whether an error
+// banner (such as quota exhaustion, which Antigravity does not write to
+// transcript.jsonl) sits directly above the input box.
+func antigravityPaneIdle(screen []byte) (idle, errored bool) {
+	raw := strings.Split(string(screen), "\n")
+	nonEmpty := make([]string, 0, len(raw))
+	for _, l := range raw {
+		if trimmed := strings.TrimSpace(l); trimmed != "" {
+			nonEmpty = append(nonEmpty, trimmed)
+		}
+	}
+	if len(nonEmpty) == 0 {
+		return false, false
+	}
+	hasIdleHint := false
+	idleIdx := -1
+	start := len(nonEmpty) - 8
+	if start < 0 {
+		start = 0
+	}
+	for i := len(nonEmpty) - 1; i >= start; i-- {
+		line := nonEmpty[i]
+		if strings.Contains(line, "esc to cancel") {
+			return false, false
+		}
+		if strings.Contains(line, "? for shortcuts") {
+			hasIdleHint = true
+			idleIdx = i
+		}
+	}
+	if !hasIdleHint {
+		return false, false
+	}
+	// Find the top border of the input box (the second horizontal rule above the footer).
+	aboveBox := idleIdx - 1
+	rules := 0
+	for i := idleIdx - 1; i >= 0 && idleIdx-i <= 8; i-- {
+		if strings.Contains(nonEmpty[i], "────────") {
+			rules++
+			if rules == 2 {
+				aboveBox = i - 1
+				break
+			}
+		}
+	}
+	for i, checked := aboveBox, 0; i >= 0 && checked < 6; i, checked = i-1, checked+1 {
+		line := nonEmpty[i]
+		if strings.HasPrefix(line, "⚠ ") || strings.HasPrefix(line, "Error ID:") || strings.HasPrefix(line, "Error:") || strings.Contains(line, "Press enter to retry") {
+			return true, true
+		}
+		if strings.HasPrefix(line, "● ") || strings.HasPrefix(line, "○ ") || strings.HasPrefix(line, "▸ ") || strings.HasPrefix(line, "> ") || strings.Contains(line, "────────") {
+			break
+		}
+	}
+	return true, false
 }
 
 // fullStep finds a step's unclipped record in transcript_full.jsonl, checking

@@ -109,17 +109,44 @@ func statusChecksBackground(status string) bool {
 // activity is aoe's status, corrected where aoe misreads the pane or lags
 // behind the transcript. aoe reports an Antigravity session in auto mode as
 // waiting both while parked at its prompt and while working, and briefly keeps
-// reporting running after the final reply lands; its transcript and, during a
-// tool call, its tmux pane distinguish idle, running, and an approval prompt.
+// reporting running after the final reply lands; its transcript and tmux pane
+// distinguish idle, running, an error banner that aborted a turn without
+// writing to transcript.jsonl, and an approval prompt.
 func (c Collector) activity(ctx context.Context, s AoeSession, v *transcriptView) string {
 	if v.t.Tool != session.Antigravity || (s.Status != "waiting" && s.Status != "running") {
 		return s.Status
 	}
 	status, toolCall := v.activityStatus()
-	if toolCall && c.Aoe.Run != nil && c.Aoe.antigravityRunning(ctx, s.ID) {
+	if c.Aoe.Run == nil {
+		return status
+	}
+	if !toolCall && status != "running" {
+		return status
+	}
+	screen, ok := c.Aoe.antigravityPane(ctx, s.ID)
+	if !ok {
+		return status
+	}
+	if toolCall && antigravityPaneRunning(screen) {
 		return "running"
 	}
+	if idle, errored := antigravityPaneIdle(screen); idle {
+		if errored {
+			return "error"
+		}
+		return "idle"
+	}
 	return status
+}
+
+// AntigravityIdle reports whether an Antigravity session's tmux pane is back at
+// its idle input prompt.
+func (c Collector) AntigravityIdle(ctx context.Context, id string) bool {
+	if c.Aoe.Run == nil {
+		return false
+	}
+	idle, _ := c.Aoe.antigravityIdle(ctx, id)
+	return idle
 }
 
 // Transcribe fills in what a snapshot reads from its transcript.

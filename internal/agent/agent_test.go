@@ -31,6 +31,13 @@ type fakeCollector struct {
 	progress      map[string]*session.Progress
 	lenses        map[string][]idea.Lens
 	exchangeCalls map[string]int
+	agIdle        map[string]bool
+}
+
+func (f *fakeCollector) AntigravityIdle(_ context.Context, id string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.agIdle[id]
 }
 
 func (f *fakeCollector) Lenses(dir string) []idea.Lens {
@@ -1107,5 +1114,58 @@ func TestAntigravityMidTurnProgressPublishesWithoutAFullRefresh(t *testing.T) {
 	}
 	if snapAfter.Model != "Gemini 4 Neon (High)" {
 		t.Fatalf("model = %q, want Gemini 4 Neon (High)", snapAfter.Model)
+	}
+}
+
+func TestWorkingAntigravitySessionWatchesConversationsAndRefreshesWhenPaneGoesIdle(t *testing.T) {
+	ctx := context.Background()
+	app := t.TempDir()
+	mem := store.NewMemory()
+	c := &fakeCollector{
+		prompts: map[string]*session.Message{"c1": {ID: "0", Text: "fix it"}},
+		agIdle:  map[string]bool{},
+	}
+	tr := session.Transcript{Tool: session.Antigravity, AppDir: app, Workdir: "/c/gemi"}.WithID("c1")
+	snap := session.Snapshot{ID: "g", Title: "gemi", Path: "/c/gemi", Tool: session.Antigravity, State: session.Working, Transcript: tr}
+	c.Transcribe(&snap)
+	c.set(snap)
+	w := &recordingWatcher{}
+	a := newAgent(c, mem)
+	a.Transcripts = w
+	if err := a.Refresh(ctx); err != nil {
+		t.Fatal(err)
+	}
+	wantDirs := filepath.Join(app, "cache") + "," + filepath.Join(app, "conversations") + "," + filepath.Join(app, "brain", "c1")
+	if strings.Join(w.dirs, ",") != wantDirs {
+		t.Fatalf("watched %v, want %s", w.dirs, wantDirs)
+	}
+
+	// While still working on the pane, a conversation DB write does not trigger a full refresh.
+	if err := a.RefreshReplies(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if c.count() != 1 {
+		t.Fatalf("still-working pane caused %d full refreshes", c.count()-1)
+	}
+
+	// Once the pane returns to its idle prompt after an unlogged error, RefreshReplies triggers a full refresh.
+	c.agIdle["g"] = true
+	snap.State = session.Error
+	c.Transcribe(&snap)
+	c.set(snap)
+	if err := a.RefreshReplies(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if c.count() != 2 {
+		t.Fatalf("idle pane after error: refreshes = %d, want 2", c.count())
+	}
+	v, _ := mem.Get(store.Sessions, "g")
+	if got := v.(session.Snapshot); got.State != session.Error || got.Progress != nil {
+		t.Fatalf("published = %+v, want error with no progress", got)
+	}
+	// Once no longer working, conversations/ is unwatched.
+	wantAfter := filepath.Join(app, "cache") + "," + filepath.Join(app, "brain", "c1")
+	if strings.Join(w.dirs, ",") != wantAfter {
+		t.Fatalf("watched after error = %v, want %s", w.dirs, wantAfter)
 	}
 }
