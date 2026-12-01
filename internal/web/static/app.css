@@ -52,7 +52,9 @@ a, button { }
 .usage .ustatus.off { background: var(--bad-soft); color: var(--bad); }
 .wmenu .upop { right: auto; left: -4px; top: 34px; box-sizing: border-box; width: min(344px, calc(100vw - 24px)); padding: 0; overflow: hidden; border-radius: 14px; }
 .upop .uphead { display: flex; flex-direction: column; gap: 8px; padding: 12px 12px 10px; }
-.upop .uphead-top { display: flex; align-items: center; gap: 9px; }
+.wmenu .upop button.uphead-top { position: relative; display: flex; align-items: center; justify-content: flex-start; gap: 9px; margin: -6px; padding: 6px; border-radius: 10px; color: var(--ink); cursor: pointer; }
+.wmenu .upop button.uphead-top:hover, .wmenu .upop button.uphead-top:focus-visible { background: var(--paper); outline: none; }
+.wmenu .upop button.uphead-top:disabled { cursor: progress; opacity: 1; }
 .upop .upbrand { width: 28px; height: 28px; flex: none; display: inline-flex; align-items: center; justify-content: center; border-radius: 8px; background: var(--paper); border: 1px solid var(--line); }
 .upop .upbrand img { display: block; width: 16px; height: 16px; }
 .upop .uptitlewrap { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
@@ -105,9 +107,7 @@ a, button { }
 .upop .ubar.out i { width: 0 !important; }
 .upop .urepos { display: flex; flex-wrap: wrap; gap: 4px 10px; padding: 0 8px 5px 31px; font-size: 0.66rem; color: var(--muted); font-variant-numeric: tabular-nums; }
 .upop .urepos b { font-weight: 500; color: var(--ink); }
-.upop .upfoot { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 8px; background: var(--paper); border-top: 1px solid var(--line); }
-.wmenu .upop button.upfoot-btn { padding: 6px 8px; gap: 6px; border-radius: 7px; font-size: 0.74rem; font-weight: 500; color: var(--muted); }
-.wmenu .upop button.upfoot-btn:hover, .wmenu .upop button.upfoot-btn:focus-visible { background: var(--card); color: var(--ink); outline: none; }
+.upop .upfoot { display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 6px 8px; background: var(--paper); border-top: 1px solid var(--line); }
 .wmenu .upop button.rev { position: relative; display: inline-flex; align-items: center; justify-content: center; padding: 6px 8px; border-radius: 7px; font: 500 0.7rem/1 var(--mono); color: var(--muted); cursor: pointer; }
 .wmenu .upop button.rev:hover, .wmenu .upop button.rev:focus-visible { background: var(--card); color: var(--ink); outline: none; }
 .wmenu .upop button.rev:disabled { cursor: progress; opacity: 1; }

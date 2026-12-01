@@ -676,7 +676,8 @@ test.describe('signed in', () => {
     await page.locator('#usage').click();
     const pop = page.getByRole('dialog', { name: 'Status and usage' });
     await expect(pop.getByRole('button', { name: /^Update the laptop/ })).toBeHidden();
-    await pop.getByRole('button', { name: 'Check for updates' }).click();
+    await expect(pop.getByRole('button', { name: 'Check for updates' })).toHaveCount(0);
+    await pop.getByRole('button', { name: /Peyk agent/ }).click();
     await expect(pop.locator('.upoutcome')).toHaveText('Waiting for the laptop…');
     const check = (await list(page, 'commands')).find((c) => c.fields.type.stringValue === 'check')!;
     expect(check.fields.assertion).toBeUndefined();

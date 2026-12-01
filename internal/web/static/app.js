@@ -474,10 +474,15 @@ async function start(cfg) {
       : (seen ? `Last ${seen}` : "Offline");
     const outcome = state.outcomes.get("update") ?? state.outcomes.get("check");
     const headParts = [
-      h("div", { class: "uphead-top" },
+      busyButton("check", {
+        type: "button",
+        class: "uphead-top",
+        title: "Check for updates",
+        onclick: checkForUpdates,
+      },
         h("span", { class: "upbrand", "aria-hidden": "true" }, h("img", { src: "/static/icon.svg", alt: "", width: "16", height: "16" })),
-        h("div", { class: "uptitlewrap" },
-          h("div", { class: "uptitlerow" },
+        h("span", { class: "uptitlewrap" },
+          h("span", { class: "uptitlerow" },
             h("span", { class: "uptitle" }, "Peyk agent"),
             h("span", { class: `upstat ${online ? "on" : "off"}` }, online ? "Online" : "Offline"),
           ),
@@ -554,15 +559,7 @@ async function start(cfg) {
       parts.push(h("div", { class: "usect" }, ...qParts));
     }
 
-    const checking = state.busy.has("check");
-    parts.push(h("div", { class: "upfoot" },
-      busyButton("check", {
-        type: "button",
-        class: "upfoot-btn",
-        onclick: checkForUpdates,
-      }, checking ? "Checking…" : "Check for updates"),
-      revEl,
-    ));
+    parts.push(h("div", { class: "upfoot" }, revEl));
 
     usagePopEl.replaceChildren(...parts);
     // The trigger sits beside the logo, so a popover hung from it can pass the
