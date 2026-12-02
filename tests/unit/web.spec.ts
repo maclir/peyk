@@ -356,6 +356,24 @@ describe('delivered reply', () => {
     const nextConv = { ...s, conversation: 'conv-2', prompt: { id: '0', text: 'new', at } };
     expect(withDelivered(nextConv, { text: 'new', images: 0, at, after: '0', conversation: 'conv-1' })).toBe(nextConv);
   });
+
+  it('recognizes a failed reply that lands in the transcript afterward', async () => {
+    // @ts-expect-error plain browser module
+    const { failedReplyLanded } = await import('../../internal/web/static/board.js');
+    const base = { text: 'place the toilet', images: [], after: 'p1', conversation: 'c1' };
+    expect(failedReplyLanded({ conversation: 'c1', prompt: { id: 'p1', text: 'place the toilet' } }, base)).toBe(false);
+    expect(failedReplyLanded({ conversation: 'c1', prompt: { id: 'p2', text: 'place the toilet' } }, base)).toBe(true);
+    expect(failedReplyLanded({ conversation: 'c1', prompt: { id: 'p2', text: '\n<pasted_content id="a40c">\nplace the toilet\n</pasted_content id="a40c">\n' } }, base)).toBe(true);
+    expect(failedReplyLanded({ conversation: 'c1', prompt: { id: 'p2', text: 'different prompt' } }, base)).toBe(false);
+    expect(failedReplyLanded({ conversation: 'c2', prompt: { id: 'p2', text: 'place the toilet' } }, base)).toBe(false);
+    expect(failedReplyLanded({ conversation: 'c1', prompt: { id: 'p2', text: '/clear' } }, base)).toBe(false);
+
+    const withImg = { text: 'look here', images: ['abc123'], after: 'p1', conversation: 'c1' };
+    expect(failedReplyLanded({ conversation: 'c1', prompt: { id: 'p2', text: 'look here\n\nAttached image: /tmp/abc123.png' } }, withImg)).toBe(true);
+    expect(failedReplyLanded({ conversation: 'c1', prompt: { id: 'p2', text: 'look here\n\nAttached image: /tmp/other.png' } }, withImg)).toBe(false);
+    const imgOnly = { text: '', images: ['abc123'], after: 'p1', conversation: 'c1' };
+    expect(failedReplyLanded({ conversation: 'c1', prompt: { id: 'p2', text: 'Attached image: /tmp/abc123.png' } }, imgOnly)).toBe(true);
+  });
 });
 
 describe('task images', () => {

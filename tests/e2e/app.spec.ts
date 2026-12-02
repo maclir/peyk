@@ -1580,7 +1580,14 @@ test.describe('signed in', () => {
     await page.goto('/app/#s-k');
     await expect(reply.getByLabel('Reply', { exact: true })).toHaveValue('Second try');
     await expect(reply.locator('.outcome')).toHaveText('Reply failed: the session did not record the prompt');
-    await reply.getByLabel('Reply', { exact: true }).fill('');
+
+    // If the prompt appears in the session transcript afterward, the stale error
+    // and unmodified restored draft clear instead of showing both sent and failed.
+    const orig = plain(await get(page, 'sessions/k'));
+    await put(page, 'sessions/k', { ...orig, prompt: { id: 'p-late', text: 'Second try', at: new Date() } });
+    await expect(reply.locator('.outcome')).toHaveCount(0);
+    await expect(reply.getByLabel('Reply', { exact: true })).toHaveValue('');
+    await put(page, 'sessions/k', orig);
     await page.request.delete(`${FIRESTORE}/${second.name.split('/documents/')[1]}`, { headers: admin });
     await setCleared(page, true);
   });

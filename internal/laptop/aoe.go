@@ -154,7 +154,7 @@ func (a Aoe) Deliver(ctx context.Context, id string, t session.Transcript, text 
 	verify := canVerifyPrompt(t, text)
 	var base promptBaseline
 	if verify {
-		base = capturePromptBaseline(t)
+		base = capturePromptBaseline(t, text)
 	}
 	if err := a.Send(ctx, id, text); err != nil {
 		return "", err
@@ -199,17 +199,27 @@ func canVerifyPrompt(t session.Transcript, text string) bool {
 // older conversation's prompt for a new delivery.
 type promptBaseline struct {
 	transcript   session.Transcript
+	want         string
 	own          *session.Message
+	ownQueued    int
 	agLatestConv string
 	agLatest     *session.Message
 	claudeFiles  map[string]bool
-	claudeRecent map[string]*session.Message
+	claudeRecent map[string]claudeBaseline
 }
 
-func capturePromptBaseline(t session.Transcript) promptBaseline {
-	b := promptBaseline{transcript: t}
+type claudeBaseline struct {
+	prompt *session.Message
+	queued int
+}
+
+func capturePromptBaseline(t session.Transcript, text string) promptBaseline {
+	b := promptBaseline{transcript: t, want: normalizePromptText(text)}
 	if t.ID != "" {
 		_, b.own, _ = LastExchange(t)
+		if t.Tool == "" && t.Dir != "" {
+			b.ownQueued = queuedPromptCount(filepath.Join(t.Dir, t.ID+".jsonl"), b.want)
+		}
 	}
 	if t.Tool == session.Antigravity && t.AppDir != "" && t.Workdir != "" {
 		b.agLatestConv = LatestAntigravityConversation(t.AppDir, t.Workdir)
@@ -224,7 +234,7 @@ func capturePromptBaseline(t session.Transcript) promptBaseline {
 	if t.Tool == "" && t.Dir != "" {
 		b.claudeFiles = claudeTranscriptIDs(t.Dir)
 		if t.ID == "" {
-			b.claudeRecent = recentClaudePrompts(t.Dir)
+			b.claudeRecent = recentClaudeBaselines(t.Dir, b.want)
 		}
 	}
 	return b
@@ -235,6 +245,9 @@ func (b promptBaseline) delivered() (string, bool) {
 	if t.ID != "" {
 		_, after, _ := LastExchange(t)
 		if promptAdvanced(b.own, after) {
+			return t.ID, true
+		}
+		if t.Tool == "" && t.Dir != "" && queuedPromptCount(filepath.Join(t.Dir, t.ID+".jsonl"), b.want) > b.ownQueued {
 			return t.ID, true
 		}
 	}
@@ -262,7 +275,7 @@ func (b promptBaseline) delivered() (string, bool) {
 			}
 			if !b.claudeFiles[cid] {
 				_, after, _ := lastInFile(path)
-				if promptAdvanced(nil, after) {
+				if promptAdvanced(nil, after) || queuedPromptCount(path, b.want) > 0 {
 					return cid, true
 				}
 				continue
@@ -270,7 +283,7 @@ func (b promptBaseline) delivered() (string, bool) {
 			if t.ID == "" {
 				if before, ok := b.claudeRecent[cid]; ok {
 					_, after, _ := lastInFile(path)
-					if promptAdvanced(before, after) {
+					if promptAdvanced(before.prompt, after) || queuedPromptCount(path, b.want) > before.queued {
 						return cid, true
 					}
 				}
@@ -294,16 +307,16 @@ func claudeTranscriptIDs(dir string) map[string]bool {
 	return seen
 }
 
-func recentClaudePrompts(dir string) map[string]*session.Message {
+func recentClaudeBaselines(dir, want string) map[string]claudeBaseline {
 	candidates := newestFirst(dir)
 	if len(candidates) > recentTranscripts {
 		candidates = candidates[:recentTranscripts]
 	}
-	out := make(map[string]*session.Message, len(candidates))
+	out := make(map[string]claudeBaseline, len(candidates))
 	for _, path := range candidates {
 		cid := strings.TrimSuffix(filepath.Base(path), ".jsonl")
 		_, p, _ := lastInFile(path)
-		out[cid] = p
+		out[cid] = claudeBaseline{prompt: p, queued: queuedPromptCount(path, want)}
 	}
 	return out
 }

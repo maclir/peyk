@@ -438,6 +438,35 @@ export function withDelivered(s, d) {
   return { ...s, prompt: { text, at: d.at, unrecorded: true }, state: "working", cleared: false, progress: null };
 }
 
+const PASTED_OPEN = /^<pasted_content\b[^>]*>\s*/;
+const PASTED_CLOSE = /\s*<\/pasted_content\b[^>]*>$/;
+
+function normalizePromptText(text) {
+  let s = String(text ?? "").replaceAll("\r\n", "\n").trim();
+  const open = PASTED_OPEN.exec(s);
+  if (open) {
+    const close = PASTED_CLOSE.exec(s);
+    if (close && close.index >= open[0].length) s = s.slice(open[0].length, close.index).trim();
+  }
+  return s;
+}
+
+// failedReplyLanded reports whether a reply whose command failed still arrived
+// in s's transcript later, so the UI can drop the stale failure and restored draft.
+export function failedReplyLanded(s, f) {
+  if (!s || !f || !s.prompt?.id || s.prompt.id === f.after) return false;
+  if (f.conversation && (s.conversation ?? "") !== f.conversation) return false;
+  const got = normalizePromptText(s.prompt.text);
+  if (!got || got === "/clear") return false;
+  const want = normalizePromptText(f.text);
+  const images = f.images ?? [];
+  if (images.length) {
+    if (!images.every((id) => got.includes(id))) return false;
+    return !want || got.startsWith(want);
+  }
+  return Boolean(want) && got === want;
+}
+
 // waitingReplies turns reply commands the laptop has not finished, pending
 // or held, into what the phone shows and resends, oldest first.
 export function waitingReplies(docs) {

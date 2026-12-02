@@ -312,6 +312,54 @@ func contentText(content json.RawMessage) string {
 	return strings.Join(texts, "\n\n")
 }
 
+var (
+	queueOperationNeedle = []byte(`"queue-operation"`)
+	pastedContentOpen    = regexp.MustCompile(`^<pasted_content\b[^>]*>\s*`)
+	pastedContentClose   = regexp.MustCompile(`\s*</pasted_content\b[^>]*>$`)
+)
+
+type queueEntry struct {
+	Type      string          `json:"type"`
+	Operation string          `json:"operation"`
+	Content   json.RawMessage `json:"content"`
+}
+
+func normalizePromptText(s string) string {
+	s = strings.TrimSpace(strings.ReplaceAll(s, "\r\n", "\n"))
+	if loc := pastedContentOpen.FindStringIndex(s); loc != nil {
+		if end := pastedContentClose.FindStringIndex(s); end != nil && end[0] >= loc[1] {
+			s = strings.TrimSpace(s[loc[1]:end[0]])
+		}
+	}
+	return s
+}
+
+// queuedPromptCount counts Claude Code queue-operation enqueue entries in path
+// matching want. Claude Code appends enqueue immediately on a mid-turn submit
+// and writes the human queued_command attachment only after the current step
+// finishes. queue-operation carries no origin field (background notifications
+// also enqueue), so matching the sent text keeps unrelated notifications from
+// counting as delivery.
+func queuedPromptCount(path, want string) int {
+	if want == "" {
+		return 0
+	}
+	n := 0
+	for _, line := range tail(path) {
+		if !bytes.Contains(line, queueOperationNeedle) {
+			continue
+		}
+		var q queueEntry
+		if json.Unmarshal(line, &q) != nil || q.Type != "queue-operation" || q.Operation != "enqueue" {
+			continue
+		}
+		if normalizePromptText(contentText(q.Content)) == want {
+			n++
+		}
+	}
+	return n
+}
+
 const (
 	// maxTailCacheEntries and maxTailCacheBytes bound the stat-keyed tail cache
 	// so long-lived agent processes never accumulate closed conversations.

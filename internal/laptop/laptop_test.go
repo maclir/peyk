@@ -2,6 +2,7 @@ package laptop
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -996,6 +997,67 @@ func TestDeliverVerifiesPromptArrival(t *testing.T) {
 		}
 		if conv, err := (Aoe{Profile: "p", Run: run}).Deliver(context.Background(), "k", tr, "second", time.Second, time.Millisecond); err != nil || conv != "c1" {
 			t.Fatalf("deliver = (%q, %v)", conv, err)
+		}
+	})
+
+	t.Run("accepts queue-operation enqueue matching the sent prompt", func(t *testing.T) {
+		claude, work := t.TempDir(), "/w"
+		enqueue := func(ts, text string) string {
+			b, _ := json.Marshal(text)
+			return `{"type":"queue-operation","operation":"enqueue","timestamp":"` + ts + `","sessionId":"c1","content":` + string(b) + `}`
+		}
+		// Pre-existing identical enqueue must not satisfy a new send before Send writes another.
+		writeTranscript(t, claude, work, "c1", time.Now(),
+			human("2026-11-14T09:00:00Z", `"first"`),
+			enqueue("2026-11-14T09:00:10Z", "keep going"),
+		)
+		tr := session.Transcript{Dir: TranscriptDir(claude, work), ID: "c1"}
+
+		// Unrelated enqueues (background task notification, empty content) must not count.
+		unrelated := func(context.Context, string, string, ...string) ([]byte, error) {
+			f, err := os.OpenFile(filepath.Join(tr.Dir, "c1.jsonl"), os.O_APPEND|os.O_WRONLY, 0)
+			if err != nil {
+				return nil, err
+			}
+			defer f.Close()
+			_, err = f.WriteString(enqueue("2026-11-14T09:00:20Z", "<task-notification><task-id>b1</task-id></task-notification>") + "\n" +
+				`{"type":"queue-operation","operation":"enqueue","timestamp":"2026-11-14T09:00:21Z","sessionId":"c1"}` + "\n")
+			return nil, err
+		}
+		if _, err := (Aoe{Profile: "p", Run: unrelated}).Deliver(context.Background(), "k", tr, "keep going", 20*time.Millisecond, time.Millisecond); err == nil || !strings.Contains(err.Error(), "did not record the prompt") {
+			t.Fatalf("unrelated enqueue matched: err = %v", err)
+		}
+
+		// A new matching enqueue (including a repeat of an earlier prompt) confirms delivery
+		// while LastExchange still waits for the human prompt entry.
+		sendRepeat := func(context.Context, string, string, ...string) ([]byte, error) {
+			f, err := os.OpenFile(filepath.Join(tr.Dir, "c1.jsonl"), os.O_APPEND|os.O_WRONLY, 0)
+			if err != nil {
+				return nil, err
+			}
+			defer f.Close()
+			_, err = f.WriteString(enqueue("2026-11-14T09:00:30Z", "keep going") + "\n")
+			return nil, err
+		}
+		if conv, err := (Aoe{Profile: "p", Run: sendRepeat}).Deliver(context.Background(), "k", tr, "keep going", time.Second, time.Millisecond); err != nil || conv != "c1" {
+			t.Fatalf("repeat enqueue deliver = (%q, %v)", conv, err)
+		}
+		if _, p, _ := LastExchange(tr); p == nil || p.Text != "first" {
+			t.Fatalf("LastExchange prompt = %+v, want first", p)
+		}
+
+		// Pasted-content wrappers around the enqueued text still match.
+		sendPasted := func(context.Context, string, string, ...string) ([]byte, error) {
+			f, err := os.OpenFile(filepath.Join(tr.Dir, "c1.jsonl"), os.O_APPEND|os.O_WRONLY, 0)
+			if err != nil {
+				return nil, err
+			}
+			defer f.Close()
+			_, err = f.WriteString(enqueue("2026-11-14T09:00:40Z", "\n<pasted_content id=\"a40c\">\nline 1\nline 2\n</pasted_content id=\"a40c\">\n") + "\n")
+			return nil, err
+		}
+		if conv, err := (Aoe{Profile: "p", Run: sendPasted}).Deliver(context.Background(), "k", tr, "line 1\nline 2", time.Second, time.Millisecond); err != nil || conv != "c1" {
+			t.Fatalf("pasted enqueue deliver = (%q, %v)", conv, err)
 		}
 	})
 

@@ -1,5 +1,5 @@
 import { renderMarkdown } from "./markdown.js";
-import { STATES, actionsLeft, activity, ago, usageLeft, antigravityLeft, tightest, quotaState, MODEL_POOLS, antigravityPools, modelVersions, sessionModel, modelSwitchState, answerText, awaitingReply, cardProgress, currentTask, filterQueue, hasProgress, laptopOnline, mergeReply, monogram, pendingLabel, pushLabel, queue, queueCounts, quickAction, rankAt, topRank, replyFields, resumeAction, doneError, searchProjects, sentState, sentTasks, shareSessions, sortProjects, sortSessions, tags, toolAction, waitingReplies, withDelivered, PROTOTYPE_KINDS, prototypeKind, nextPrototype, LENSES, IDEA_LIMITS, DEFAULT_IDEATE, isProjectLens, lensName, ideateText, toggleLens, pruneProjectLenses, openIdeas, ideaCount, ideaTaskText, activeIdeaDiscussion, ideaDiscussionSession } from "./board.js";
+import { STATES, actionsLeft, activity, ago, usageLeft, antigravityLeft, tightest, quotaState, MODEL_POOLS, antigravityPools, modelVersions, sessionModel, modelSwitchState, answerText, awaitingReply, cardProgress, currentTask, filterQueue, hasProgress, laptopOnline, mergeReply, monogram, pendingLabel, pushLabel, queue, queueCounts, quickAction, rankAt, topRank, replyFields, resumeAction, doneError, searchProjects, sentState, sentTasks, shareSessions, sortProjects, sortSessions, tags, toolAction, waitingReplies, withDelivered, failedReplyLanded, PROTOTYPE_KINDS, prototypeKind, nextPrototype, LENSES, IDEA_LIMITS, DEFAULT_IDEATE, isProjectLens, lensName, ideateText, toggleLens, pruneProjectLenses, openIdeas, ideaCount, ideaTaskText, activeIdeaDiscussion, ideaDiscussionSession } from "./board.js";
 import { createDraftStore, createImageDraftStore } from "./drafts.js";
 import { MAX_IMAGES, imageID, orphanedImages, prepareImage } from "./images.js";
 import * as passkey from "./passkey.js";
@@ -237,7 +237,10 @@ async function start(cfg) {
     history: null,
     // Replies the laptop has typed into a session whose prompt it has not
     // published yet, by session id: { text, images, at, after }.
-    delivered: new Map() };
+    delivered: new Map(),
+    // Failed replies whose error and restored draft are still on screen, by
+    // session id, cleared if the prompt lands in the transcript afterward.
+    failedReplies: new Map() };
   const textDrafts = createDraftStore();
   const imageDrafts = createImageDraftStore();
   let imageDraftsLoaded = null;
@@ -256,6 +259,14 @@ async function start(cfg) {
         for (const [id, d] of state.delivered) {
           const s = state.sessions.get(id);
           if (!s || withDelivered(s, d) === s) state.delivered.delete(id);
+        }
+        for (const [id, f] of state.failedReplies) {
+          const s = state.sessions.get(id);
+          if (!s || (f.conversation && (s.conversation ?? "") !== f.conversation)) {
+            state.failedReplies.delete(id);
+            continue;
+          }
+          if (failedReplyLanded(s, f)) reconcileFailedReply(id, f);
         }
         state.loaded.add("sessions");
         render();
@@ -898,7 +909,10 @@ async function start(cfg) {
       unsub();
       if (c.status === "failed") {
         if (String(c.error).startsWith("session approval:")) passkey.forgetGrant();
-        onFail?.(c);
+        if (onFail?.(c) === false) {
+          finish("", "");
+          return;
+        }
       }
       const [text, tone] = c.status === "done" ? [done ?? "", "ok"]
         : c.status === "failed" ? [`${label} failed: ${c.error}`, "bad"]
@@ -3154,6 +3168,44 @@ async function start(cfg) {
     }
   }
 
+  // reconcileFailedReply clears a stale failure banner and unmodified restored
+  // draft once the prompt appears in the session's transcript.
+  function reconcileFailedReply(sessionID, f) {
+    state.failedReplies.delete(sessionID);
+    const o = state.outcomes.get(f.key);
+    if (o && !o.busy && o.tone === "bad") state.outcomes.delete(f.key);
+    const key = `reply:${sessionID}`;
+    if (f.text) {
+      const box = document.getElementById(`reply-${sessionID}`);
+      const cur = box ? box.value : textDrafts.get(key);
+      if (cur === f.text) {
+        textDrafts.delete(key);
+        if (box) box.value = "";
+      }
+    }
+    if (f.restoredImages?.length) {
+      const cur = draft(key);
+      if (cur.length === f.restoredImages.length && cur.every((img, i) => img === f.restoredImages[i])) {
+        state.drafts.delete(key);
+        imageDrafts.delete(key);
+        forgetImages(f.restoredImages);
+      }
+    }
+  }
+
+  function failReply(sessionID, key, text, images, restoredImages = []) {
+    const cur = state.sessions.get(sessionID);
+    const f = { key, text, images, restoredImages, after: cur?.prompt?.id ?? "", conversation: cur?.conversation ?? "" };
+    return () => {
+      if (failedReplyLanded(state.sessions.get(sessionID), f)) {
+        if (restoredImages.length) forgetImages(restoredImages);
+        return false;
+      }
+      restoreReply(sessionID, text, restoredImages);
+      state.failedReplies.set(sessionID, f);
+    };
+  }
+
   function replyBox(s) {
     const p = projectOf(s);
     if (s.cleared && p?.free && p.session_id === s.id) return taskBox(s, p);
@@ -3182,12 +3234,13 @@ async function start(cfg) {
         dropUnused([{ images: ids }]);
         return;
       }
+      state.failedReplies.delete(s.id);
       const markDelivered = delivered(s, merged.text, merged.images);
       const onDone = () => {
         forgetImages(attaching);
         markDelivered();
       };
-      const onFail = () => restoreReply(s.id, merged.text, attaching);
+      const onFail = failReply(s.id, key, merged.text, merged.images, attaching);
       if (await sendCommand("reply", replyFields(s, merged.text, merged.images), "Reply", key, undefined, onDone, { queue: true, cancel: queued?.id, done: null, onFail })) {
         // A redraw while sending replaces this textarea, so clear the one on screen.
         textDrafts.delete(key);
@@ -3244,7 +3297,7 @@ async function start(cfg) {
       const held = r.status === "held";
       const actions = held
         ? [busyButton(`resend:${r.id}`, { type: "button", class: "link", onclick: () =>
-            sendCommand("reply", replyFields(s, r.text, r.images), "Reply", `resend:${r.id}`, undefined, delivered(s, r.text, r.images), { queue: true, cancel: r.id, done: null, onFail: () => restoreReply(s.id, r.text) }) }, "Send anyway"),
+            sendCommand("reply", replyFields(s, r.text, r.images), "Reply", `resend:${r.id}`, undefined, delivered(s, r.text, r.images), { queue: true, cancel: r.id, done: null, onFail: failReply(s.id, `resend:${r.id}`, r.text, r.images) }) }, "Send anyway"),
           busyButton(`withdraw:${r.id}`, { type: "button", class: "link", onclick: () => withdraw(r, "discard") }, "Discard")]
         : [busyButton(`withdraw:${r.id}`, { type: "button", class: "link", onclick: () => withdraw(r, "cancel") }, "Cancel")];
       return h("div", { class: "waitrow" },
