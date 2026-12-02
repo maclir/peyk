@@ -725,6 +725,170 @@ func TestCIIsFollowedUntilTheRunFinishes(t *testing.T) {
 	}
 }
 
+func TestCIFailureInvestigatesStoppedAndIdleWorkers(t *testing.T) {
+	ctx := context.Background()
+	mem := store.NewMemory()
+	c := &fakeCollector{}
+	ci := &fakeCI{runs: map[string]*session.CI{
+		"maclir/peyk@079bef26e207": {SHA: "079bef26e207", Workflow: "Test and deploy", State: session.CIRunning, URL: "https://github.com/maclir/peyk/actions/runs/46890511643"},
+		"maclir/knip@1234567890ab": {SHA: "1234567890ab", Workflow: "CI", State: session.CIQueued, URL: "https://github.com/maclir/knip/actions/runs/99"},
+	}}
+	acts := &fakeActions{sendConv: "conv-new"}
+	a := newAgent(c, mem)
+	a.CI, a.CIWait = ci, time.Minute
+	a.Commands = &Commands{Act: acts}
+
+	c.set(
+		session.Snapshot{
+			ID: "p", Title: "peyk", State: session.Stopped, AoeStatus: "stopped",
+			Transcript: session.Transcript{ID: "conv-old", Dir: "/t"},
+			Git:        &session.Git{Upstream: "origin/main", Pushed: "079bef26e207", Repo: "maclir/peyk"},
+		},
+		session.Snapshot{
+			ID: "k", Title: "knip", State: session.Idle, AoeStatus: "idle",
+			Transcript: session.Transcript{ID: "conv-new", Dir: "/t"},
+			Git:        &session.Git{Upstream: "origin/main", Pushed: "1234567890ab", Repo: "maclir/knip"},
+		},
+	)
+	if err := a.Refresh(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(acts.calls) != 0 {
+		t.Fatalf("prompted while CI was still running: %v", acts.calls)
+	}
+
+	ci.set("maclir/peyk@079bef26e207", &session.CI{SHA: "079bef26e207", Workflow: "Test and deploy", State: session.CIFailure, URL: "https://github.com/maclir/peyk/actions/runs/46890511643"})
+	ci.set("maclir/knip@1234567890ab", &session.CI{SHA: "1234567890ab", Workflow: "CI", State: session.CIFailure, URL: "https://github.com/maclir/knip/actions/runs/99"})
+	if err := a.RefreshCI(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(acts.calls) != 2 {
+		t.Fatalf("calls = %d, want 2: %v", len(acts.calls), acts.calls)
+	}
+	// Sorted by session id: k then p.
+	if !strings.HasPrefix(acts.calls[0], "send k: ") || !strings.Contains(acts.calls[0], "gh run view 99 --log-failed") || !strings.Contains(acts.calls[0], "gh run rerun 99 --failed") {
+		t.Errorf("idle worker prompt = %q", acts.calls[0])
+	}
+	if !strings.HasPrefix(acts.calls[1], "send p: ") || !strings.Contains(acts.calls[1], `"Test and deploy"`) || !strings.Contains(acts.calls[1], "079bef2") || !strings.Contains(acts.calls[1], "gh run view 46890511643 --log-failed") || !strings.Contains(acts.calls[1], "without pushing") {
+		t.Errorf("stopped worker prompt = %q", acts.calls[1])
+	}
+	// Starting the stopped worker opened conv-new; the agent follows it.
+	if v, _ := mem.Get(store.Sessions, "p"); v.(session.Snapshot).Conversation != "conv-new" {
+		t.Errorf("conversation = %q, want conv-new", v.(session.Snapshot).Conversation)
+	}
+
+	// Subsequent RefreshCI does not prompt again for the same commits.
+	if err := a.RefreshCI(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(acts.calls) != 2 {
+		t.Fatalf("re-prompted on second RefreshCI: %v", acts.calls)
+	}
+}
+
+func TestCIFailureSkipsBusyDirtyUnpushedExistingAndDuplicateRuns(t *testing.T) {
+	ctx := context.Background()
+	mem := store.NewMemory()
+	c := &fakeCollector{}
+	ci := &fakeCI{runs: map[string]*session.CI{
+		"maclir/old@oldsha":   {SHA: "oldsha", Workflow: "CI", State: session.CIFailure, URL: "https://github.com/maclir/old/actions/runs/1"},
+		"maclir/busy@s1":      {SHA: "s1", Workflow: "CI", State: session.CIRunning},
+		"maclir/ask@s2":       {SHA: "s2", Workflow: "CI", State: session.CIRunning},
+		"maclir/err@s3":       {SHA: "s3", Workflow: "CI", State: session.CIRunning},
+		"maclir/dirty@s4":     {SHA: "s4", Workflow: "CI", State: session.CIRunning},
+		"maclir/unpushed@s5":  {SHA: "s5", Workflow: "CI", State: session.CIRunning},
+		"maclir/question@s6":  {SHA: "s6", Workflow: "CI", State: session.CIRunning},
+		"maclir/shared@share": {SHA: "share", Workflow: "CI", State: session.CIRunning, URL: "https://github.com/maclir/shared/actions/runs/77"},
+	}}
+	acts := &fakeActions{}
+	a := newAgent(c, mem)
+	a.CI, a.CIWait = ci, time.Minute
+	a.Commands = &Commands{Act: acts}
+
+	c.set(
+		session.Snapshot{ID: "old", Title: "old", State: session.Stopped, Git: &session.Git{Pushed: "oldsha", Repo: "maclir/old"}},
+		session.Snapshot{ID: "busy", Title: "busy", State: session.Working, Git: &session.Git{Pushed: "s1", Repo: "maclir/busy"}},
+		session.Snapshot{ID: "ask", Title: "ask", State: session.NeedsInput, Git: &session.Git{Pushed: "s2", Repo: "maclir/ask"}},
+		session.Snapshot{ID: "err", Title: "err", State: session.Error, Git: &session.Git{Pushed: "s3", Repo: "maclir/err"}},
+		session.Snapshot{ID: "dirty", Title: "dirty", State: session.Dirty, Git: &session.Git{Pushed: "s4", Repo: "maclir/dirty", Dirty: 1}},
+		session.Snapshot{ID: "unpushed", Title: "unpushed", State: session.Unpushed, Git: &session.Git{Pushed: "s5", Repo: "maclir/unpushed", Unpushed: 1}},
+		session.Snapshot{ID: "question", Title: "question", State: session.Idle, Question: &session.Question{ID: "q1"}, Git: &session.Git{Pushed: "s6", Repo: "maclir/question"}},
+		session.Snapshot{ID: "dup1", Title: "dup1", State: session.Stopped, Git: &session.Git{Pushed: "share", Repo: "maclir/shared"}},
+		session.Snapshot{ID: "dup2", Title: "dup2", State: session.Stopped, Git: &session.Git{Pushed: "share", Repo: "maclir/shared"}},
+	)
+	if err := a.Refresh(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(acts.calls) != 0 {
+		t.Fatalf("startup failure triggered investigation: %v", acts.calls)
+	}
+
+	for key, run := range map[string]string{
+		"maclir/busy@s1":      "s1",
+		"maclir/ask@s2":       "s2",
+		"maclir/err@s3":       "s3",
+		"maclir/dirty@s4":     "s4",
+		"maclir/unpushed@s5":  "s5",
+		"maclir/question@s6":  "s6",
+		"maclir/shared@share": "share",
+	} {
+		ci.set(key, &session.CI{SHA: run, Workflow: "CI", State: session.CIFailure, URL: "https://github.com/maclir/shared/actions/runs/77"})
+	}
+	if err := a.RefreshCI(ctx); err != nil {
+		t.Fatal(err)
+	}
+	// Only dup1 (first sorted) should be prompted for the shared commit; all others skipped.
+	if len(acts.calls) != 1 || !strings.HasPrefix(acts.calls[0], "send dup1: ") {
+		t.Fatalf("calls = %v, want only dup1", acts.calls)
+	}
+}
+
+func TestCIFailureSendErrorDoesNotStopRefreshCI(t *testing.T) {
+	ctx := context.Background()
+	mem := store.NewMemory()
+	c := &fakeCollector{}
+	n := &recordingNotifier{}
+	ci := &fakeCI{runs: map[string]*session.CI{
+		"maclir/peyk@abc": {SHA: "abc", Workflow: "Test", State: session.CIRunning},
+	}}
+	acts := &fakeActions{sendErr: errors.New("aoe down")}
+	a := newAgent(c, mem)
+	a.Notify, a.CI, a.CIWait = n, ci, time.Minute
+	a.Commands = &Commands{Act: acts}
+
+	c.set(session.Snapshot{ID: "p", Title: "peyk", State: session.Stopped, Git: &session.Git{Pushed: "abc", Repo: "maclir/peyk"}})
+	if err := a.Refresh(ctx); err != nil {
+		t.Fatal(err)
+	}
+	ci.set("maclir/peyk@abc", &session.CI{SHA: "abc", Workflow: "Test", State: session.CIFailure, URL: "https://github.com/maclir/peyk/actions/runs/12"})
+	if err := a.RefreshCI(ctx); err != nil {
+		t.Fatalf("RefreshCI failed on send error: %v", err)
+	}
+	if len(acts.calls) != 1 {
+		t.Fatalf("calls = %v, want 1 attempt", acts.calls)
+	}
+	if strings.Join(n.notes, "|") != "peyk: Test failed · abc" {
+		t.Fatalf("notes = %v", n.notes)
+	}
+}
+
+func TestCIRunID(t *testing.T) {
+	for _, tc := range []struct {
+		url, want string
+	}{
+		{"https://github.com/maclir/peyk/actions/runs/46890511643", "46890511643"},
+		{"https://github.com/maclir/peyk/actions/runs/46890511643/job/123", "46890511643"},
+		{"https://github.com/maclir/peyk/actions/runs/46890511643?check_suite_focus=true", "46890511643"},
+		{"https://github.com/maclir/peyk/actions/runs/123;rm", ""},
+		{"https://github.com/run/1", ""},
+		{"", ""},
+	} {
+		if got := ciRunID(tc.url); got != tc.want {
+			t.Errorf("ciRunID(%q) = %q, want %q", tc.url, got, tc.want)
+		}
+	}
+}
+
 func TestCIStopsWaitingForARunThatNeverComes(t *testing.T) {
 	ctx := context.Background()
 	c := &fakeCollector{}

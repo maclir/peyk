@@ -554,8 +554,9 @@ func conversationsChanged(prev, next map[string]session.Snapshot) bool {
 
 // ciRun is what the agent knows about one pushed commit's workflow runs.
 type ciRun struct {
-	result *session.CI
-	pushed time.Time
+	result       *session.CI
+	pushed       time.Time
+	investigated bool
 }
 
 func ciKey(g *session.Git) string {
@@ -650,7 +651,119 @@ func (a *Agent) RefreshCI(ctx context.Context) error {
 	if err := a.notify(ctx, notify.Changes(prev, next)); err != nil {
 		return err
 	}
-	return a.publishSessions(ctx)
+	if err := a.publishSessions(ctx); err != nil {
+		return err
+	}
+	a.investigateCIFailures(ctx, prev, next)
+	return nil
+}
+
+// investigateCIFailures prompts idle or stopped workers whose followed CI run
+// just finished with a failure, at most once per pushed commit. Delivery
+// failures only log so they never stop the agent.
+func (a *Agent) investigateCIFailures(ctx context.Context, prev, next map[string]session.Snapshot) {
+	if a.Commands == nil || a.Commands.Act == nil {
+		return
+	}
+	ids := make([]string, 0, len(next))
+	for id := range next {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	for _, id := range ids {
+		s := next[id]
+		if !canInvestigateCI(s) {
+			continue
+		}
+		ci := s.Git.CI
+		if ci == nil || ci.State != session.CIFailure {
+			continue
+		}
+		if p, ok := prev[id]; ok && p.Git != nil && p.Git.CI != nil && p.Git.CI.State == session.CIFailure && p.Git.CI.SHA == ci.SHA {
+			continue
+		}
+		run := a.ciRuns[ciKey(s.Git)]
+		if run == nil || run.investigated {
+			continue
+		}
+		run.investigated = true
+		conv, err := a.Commands.Act.Send(ctx, s.ID, s.Transcript, ciFailurePrompt(s))
+		if err != nil {
+			a.Log.Printf("investigate ci for %s: %v", s.Title, err)
+			continue
+		}
+		if err := a.followDeliveredConversation(ctx, s.ID, conv); err != nil {
+			a.Log.Printf("follow ci investigation for %s: %v", s.Title, err)
+		}
+	}
+	if a.sessionsChanged {
+		a.sessionsChanged = false
+		if err := a.Refresh(ctx); err != nil {
+			a.Log.Printf("refresh after ci investigation: %v", err)
+		}
+	}
+}
+
+func canInvestigateCI(s session.Snapshot) bool {
+	if s.State != session.Idle && s.State != session.Stopped {
+		return false
+	}
+	if s.Question != nil || s.Git == nil {
+		return false
+	}
+	return s.Git.Dirty == 0 && s.Git.Unpushed == 0
+}
+
+func ciFailurePrompt(s session.Snapshot) string {
+	ci := s.Git.CI
+	sha := ci.SHA
+	if len(sha) > 7 {
+		sha = sha[:7]
+	}
+	var b strings.Builder
+	if ci.Workflow != "" {
+		fmt.Fprintf(&b, "CI workflow %q failed for pushed commit %s", ci.Workflow, sha)
+	} else {
+		fmt.Fprintf(&b, "CI failed for pushed commit %s", sha)
+	}
+	if ci.URL != "" {
+		fmt.Fprintf(&b, " (%s)", ci.URL)
+	}
+	b.WriteString(".\n\n")
+	b.WriteString("Investigate the failure logs (for example with `gh run view")
+	runID := ciRunID(ci.URL)
+	if runID != "" {
+		b.WriteString(" " + runID)
+	}
+	b.WriteString(" --log-failed`). ")
+	b.WriteString("If it is a real code, test, or configuration failure, fix it, run the project's full test suite, and commit the fix without pushing. ")
+	b.WriteString("If it is a transient infrastructure or external service error, rerun the failed job with `gh run rerun")
+	if runID != "" {
+		b.WriteString(" " + runID)
+	}
+	b.WriteString(" --failed` and report what happened.")
+	return b.String()
+}
+
+func ciRunID(rawURL string) string {
+	const marker = "/actions/runs/"
+	i := strings.Index(rawURL, marker)
+	if i < 0 {
+		return ""
+	}
+	rest := rawURL[i+len(marker):]
+	if j := strings.IndexAny(rest, "/?#"); j >= 0 {
+		rest = rest[:j]
+	}
+	if rest == "" {
+		return ""
+	}
+	for _, r := range rest {
+		if r < '0' || r > '9' {
+			return ""
+		}
+	}
+	return rest
 }
 
 type exchangeResult struct {
