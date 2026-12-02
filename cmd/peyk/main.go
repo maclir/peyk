@@ -130,7 +130,7 @@ func saveUsage(in io.Reader) error {
 
 // handleHook records an Antigravity lifecycle hook payload from in, writes the
 // empty JSON response Antigravity expects on out, and pings the running agent
-// only when the conversation's hook state changed.
+// when the conversation's hook state changed or a session started.
 func handleHook(in io.Reader, out io.Writer, dir, sock string, now func() time.Time) error {
 	_, _ = io.WriteString(out, "{}\n")
 	convID, state, err := laptop.ParseAntigravityHook(in, now())
@@ -142,7 +142,7 @@ func handleHook(in io.Reader, out io.Writer, dir, sock string, now func() time.T
 		return nil
 	}
 	changed, err := laptop.SaveAntigravityHook(dir, convID, *state)
-	if err == nil && changed {
+	if err == nil && (changed || state.Event == "SessionStart") {
 		agent.Ping(sock)
 	}
 	return nil

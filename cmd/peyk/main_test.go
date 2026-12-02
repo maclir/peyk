@@ -216,4 +216,19 @@ func TestHandleHookSavesStatePingsOnChangeAndWritesEmptyJSON(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("Stop did not ping agent")
 	}
+
+	// Repeated SessionStart (for example restarting a stopped worker on the
+	// same conversation) always pings the agent.
+	startBody := `{"conversationId":"conv-1","hookEventName":"SessionStart"}`
+	for range 2 {
+		out.Reset()
+		if err := handleHook(strings.NewReader(startBody), &out, hooksDir, sock, now); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case <-pings:
+		case <-time.After(time.Second):
+			t.Fatal("SessionStart did not ping agent")
+		}
+	}
 }

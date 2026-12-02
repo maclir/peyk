@@ -961,3 +961,115 @@ func TestDispatchAndReplyFollowNewConversationOpenedOnSend(t *testing.T) {
 		t.Fatalf("after reply: session transcript = %q, want replied-conv", got)
 	}
 }
+
+type lifecycleActions struct {
+	fakeActions
+	onStop    func(id string)
+	onStart   func(id string)
+	onRestart func(id string)
+	onResume  func(id, conv string)
+}
+
+func (l *lifecycleActions) Stop(ctx context.Context, s string) error {
+	if err := l.fakeActions.Stop(ctx, s); err != nil {
+		return err
+	}
+	if l.onStop != nil {
+		l.onStop(s)
+	}
+	return nil
+}
+
+func (l *lifecycleActions) Start(ctx context.Context, s string) error {
+	if err := l.fakeActions.Start(ctx, s); err != nil {
+		return err
+	}
+	if l.onStart != nil {
+		l.onStart(s)
+	}
+	return nil
+}
+
+func (l *lifecycleActions) Restart(ctx context.Context, s string) error {
+	if err := l.fakeActions.Restart(ctx, s); err != nil {
+		return err
+	}
+	if l.onRestart != nil {
+		l.onRestart(s)
+	}
+	return nil
+}
+
+func (l *lifecycleActions) Resume(ctx context.Context, s string, t session.Transcript, conv string, stopped bool) error {
+	if err := l.fakeActions.Resume(ctx, s, t, conv, stopped); err != nil {
+		return err
+	}
+	if l.onResume != nil {
+		l.onResume(s, conv)
+	}
+	return nil
+}
+
+func TestLifecycleCommandsRefreshPublishedState(t *testing.T) {
+	ctx := context.Background()
+	ph := newPhone(t)
+	c := &fakeCollector{replies: map[string]*session.Message{"old": {Text: "Done."}}}
+	snap := session.Snapshot{
+		ID: "p", Title: "peyk", Path: "/c/peyk", Tool: session.Antigravity,
+		State: session.Idle, AoeStatus: "idle",
+		Transcript: session.Transcript{Tool: session.Antigravity, AppDir: "/app", Workdir: "/c/peyk"}.WithID("old"),
+	}
+	snap.SetExchange(c.Exchange(snap.Transcript))
+	c.set(snap)
+
+	setStatus := func(state session.State, aoeStatus string) {
+		s := snap
+		s.State, s.AoeStatus = state, aoeStatus
+		c.set(s)
+	}
+	acts := &lifecycleActions{
+		onStop:    func(string) { setStatus(session.Stopped, "stopped") },
+		onStart:   func(string) { setStatus(session.Idle, "idle") },
+		onRestart: func(string) { setStatus(session.Idle, "idle") },
+		onResume:  func(_, _ string) { setStatus(session.Idle, "idle") },
+	}
+	mem := store.NewMemory()
+	a := newAgent(c, mem)
+	a.Commands = &Commands{Act: acts, Keys: func() ([]command.Key, error) { return []command.Key{ph.key}, nil }, Origin: testOrigin, RPID: testRP}
+	if err := a.Refresh(ctx); err != nil {
+		t.Fatal(err)
+	}
+	published := func() session.Snapshot {
+		t.Helper()
+		v, _ := mem.Get(store.Sessions, "p")
+		return v.(session.Snapshot)
+	}
+
+	if err := a.execute(ctx, ph.command("c1", command.Payload{Type: command.Stop, Session: "p", Clear: true}, a.Now())); err != nil {
+		t.Fatal(err)
+	}
+	if s := published(); s.State != session.Stopped || s.AoeStatus != "stopped" || !s.Cleared {
+		t.Fatalf("after clear+stop: state=%s aoe_status=%q cleared=%v", s.State, s.AoeStatus, s.Cleared)
+	}
+
+	if err := a.execute(ctx, ph.command("c2", command.Payload{Type: command.Start, Session: "p"}, a.Now())); err != nil {
+		t.Fatal(err)
+	}
+	if s := published(); s.State != session.Idle || s.AoeStatus != "idle" {
+		t.Fatalf("after start: state=%s aoe_status=%q", s.State, s.AoeStatus)
+	}
+
+	if err := a.execute(ctx, ph.command("c3", command.Payload{Type: command.Stop, Session: "p"}, a.Now())); err != nil {
+		t.Fatal(err)
+	}
+	if s := published(); s.State != session.Stopped || s.AoeStatus != "stopped" {
+		t.Fatalf("after stop: state=%s aoe_status=%q", s.State, s.AoeStatus)
+	}
+
+	if err := a.execute(ctx, ph.command("c4", command.Payload{Type: command.Resume, Session: "p", Conversation: "older"}, a.Now())); err != nil {
+		t.Fatal(err)
+	}
+	if s := published(); s.State != session.Idle || s.AoeStatus != "idle" || s.Transcript.ID != "older" {
+		t.Fatalf("after resume from stopped: state=%s aoe_status=%q conv=%q", s.State, s.AoeStatus, s.Transcript.ID)
+	}
+}

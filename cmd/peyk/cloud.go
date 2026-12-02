@@ -62,6 +62,17 @@ func antigravityHooksDir() string {
 	return filepath.Join(home, ".peyk", "antigravity-hooks")
 }
 
+// aoeSessionsPath is where aoe persists a profile's sessions and lifecycle
+// statuses.
+func aoeSessionsPath(profile string) string {
+	base := os.Getenv("AGENT_OF_EMPIRES_HOME")
+	if base == "" {
+		home, _ := os.UserHomeDir()
+		base = filepath.Join(home, ".agent-of-empires")
+	}
+	return filepath.Join(base, "profiles", profile, "sessions.json")
+}
+
 // agyPath is the Antigravity CLI the agent lists models with. The personal
 // environment installs it outside PATH, and aoe's personal profile runs the
 // same binary.
@@ -255,6 +266,11 @@ func runAgent(ctx context.Context) error {
 		return err
 	}
 	c := collector()
+	aoeSessions := agent.NewAoeSessionsWatcher(aoeSessionsPath(c.Aoe.Profile), pings)
+	defer aoeSessions.Close()
+	if err := aoeSessions.Start(ctx); err != nil {
+		logger.Printf("watch aoe sessions: %v", err)
+	}
 	health := newHealthReport(healthPath(), time.Now(), logger)
 	a := &agent.Agent{
 		Refreshed:     health.refreshed,

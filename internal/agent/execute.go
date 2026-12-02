@@ -71,8 +71,10 @@ func (a *Agent) execute(ctx context.Context, in store.Incoming) error {
 	if err := a.Store.Update(ctx, store.Commands, in.ID, fields); err != nil {
 		return err
 	}
-	// A session the command added or replaced is itself the event: no hook
-	// reports it before the next command, which would act on the old one.
+	// A session the command added, replaced, or changed lifecycle state on is
+	// itself the event: no hook reliably reports it (for example `aoe session
+	// stop` kills the pane without a hook), and refreshing here also keeps
+	// a.sessions current for the next queued command.
 	if a.sessionsChanged {
 		a.sessionsChanged = false
 		return a.Refresh(ctx)
@@ -146,9 +148,13 @@ func (a *Agent) run(ctx context.Context, in store.Incoming) error {
 			conversation = t
 		}
 		sentAt := a.Now()
+		wasStopped := a.sessions[id].AoeStatus == "stopped"
 		conv, err := act.Send(ctx, id, a.sessions[id].Transcript, text)
 		if err != nil {
 			return err
+		}
+		if wasStopped {
+			a.sessionsChanged = true
 		}
 		if conv != "" {
 			conversation = conv
@@ -220,9 +226,13 @@ func (a *Agent) run(ctx context.Context, in store.Incoming) error {
 		if sameConv && a.sessions[id].Message != nil {
 			after = a.sessions[id].Message.ID
 		}
+		wasStopped := a.sessions[id].AoeStatus == "stopped"
 		conv, err := act.Send(ctx, id, a.sessions[id].Transcript, text)
 		if err != nil {
 			return err
+		}
+		if wasStopped {
+			a.sessionsChanged = true
 		}
 		if conv != "" {
 			conversation = conv
@@ -264,6 +274,9 @@ func (a *Agent) run(ctx context.Context, in store.Incoming) error {
 		if err != nil {
 			return err
 		}
+		if s.AoeStatus == "stopped" {
+			a.sessionsChanged = true
+		}
 		return a.followDeliveredConversation(ctx, s.ID, conv)
 	case command.Answer:
 		s, err := a.session(p.Session)
@@ -293,7 +306,11 @@ func (a *Agent) run(ctx context.Context, in store.Incoming) error {
 				return err
 			}
 		}
-		return act.Stop(ctx, s.ID)
+		if err := act.Stop(ctx, s.ID); err != nil {
+			return err
+		}
+		a.sessionsChanged = true
+		return nil
 	case command.Start:
 		s, err := a.session(p.Session)
 		if err != nil {
@@ -302,7 +319,11 @@ func (a *Agent) run(ctx context.Context, in store.Incoming) error {
 		if s.AoeStatus != "stopped" {
 			return fmt.Errorf("%s is already running", s.Title)
 		}
-		return act.Start(ctx, s.ID)
+		if err := act.Start(ctx, s.ID); err != nil {
+			return err
+		}
+		a.sessionsChanged = true
+		return nil
 	case command.Restart:
 		s, err := a.session(p.Session)
 		if err != nil {
@@ -311,7 +332,11 @@ func (a *Agent) run(ctx context.Context, in store.Incoming) error {
 		if s.AoeStatus == "stopped" {
 			return fmt.Errorf("%s is stopped; start it instead", s.Title)
 		}
-		return act.Restart(ctx, s.ID)
+		if err := act.Restart(ctx, s.ID); err != nil {
+			return err
+		}
+		a.sessionsChanged = true
+		return nil
 	case command.Resume:
 		s, err := a.session(p.Session)
 		if err != nil {
@@ -331,6 +356,7 @@ func (a *Agent) run(ctx context.Context, in store.Incoming) error {
 		if err := act.Resume(ctx, s.ID, s.Transcript, p.Conversation, s.AoeStatus == "stopped"); err != nil {
 			return err
 		}
+		a.sessionsChanged = true
 		return a.cleared(ctx, s.ID, p.Conversation)
 	case command.Push:
 		s, err := a.session(p.Session)
