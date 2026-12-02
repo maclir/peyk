@@ -101,6 +101,49 @@ func TestPrototypesTellPagesFromDesignsAndOtherTypes(t *testing.T) {
 	}
 }
 
+func TestPrototypesFindsMCPPublishedPages(t *testing.T) {
+	dir := t.TempDir()
+	mcpLine := func(at, server, payload string) string {
+		// payload is a JSON object string embedded inside an MCP text content block.
+		return `{"type":"user","timestamp":"` + at + `","toolUseResult":[{"type":"text","text":` + payload + `},{"type":"text","text":"watch note"}],"mcpMeta":{"_meta":{"io.modelcontextprotocol/serverInfo":{"name":"` + server + `","version":"0.2.0"}}}}`
+	}
+	lines := []string{
+		mcpLine("2026-12-02T11:35:33Z", "artifacts", `"{\"slug\":\"ea092956\",\"title\":\"Bathroom Floorplan\",\"url\":\"https://claude.ai/artifact/VuBiS5\",\"version\":\"1796211332-7dd3\"}"`),
+		// Republish updates the same URL's title and timestamp.
+		mcpLine("2026-12-02T12:17:19Z", "artifacts", `"{\"slug\":\"ea092956\",\"title\":\"Bathroom Floorplan v2\",\"url\":\"https://claude.ai/artifact/VuBiS5\",\"version\":\"1796213839-d5f0\"}"`),
+		// Design type identified by slug.
+		mcpLine("2026-12-02T11:40:00Z", "artifacts", `"{\"slug\":\"d1\",\"title\":\"Design Canvas\",\"url\":\"https://claude.ai/artifact/Des1\",\"version\":\"1\",\"type\":{\"slug\":\"bcd2878f-a88d-4094-a616-8e39d8a5fd8a\"}}"`),
+		// Another type identified by slug.
+		mcpLine("2026-12-02T11:30:00Z", "artifacts", `"{\"slug\":\"s1\",\"title\":\"Slide Deck\",\"url\":\"https://claude.ai/artifact/Sld1\",\"version\":\"1\",\"type\":{\"slug\":\"3e9dc3d6-8a10-4143-ac0b-5af4f2b03a61\"}}"`),
+		// Read without version is ignored.
+		mcpLine("2026-12-02T11:50:00Z", "artifacts", `"{\"slug\":\"r1\",\"title\":\"Read Only\",\"url\":\"https://claude.ai/artifact/Read1\"}"`),
+		// Same JSON shape from a different MCP server is ignored.
+		mcpLine("2026-12-02T11:55:00Z", "slack", `"{\"slug\":\"x1\",\"title\":\"Spoofed\",\"url\":\"https://claude.ai/artifact/Spoof1\",\"version\":\"1\"}"`),
+		// Non-claude.ai URL is ignored.
+		mcpLine("2026-12-02T11:56:00Z", "artifacts", `"{\"slug\":\"e1\",\"title\":\"Evil\",\"url\":\"https://evil.example/artifact/E\",\"version\":\"1\"}"`),
+	}
+	data := ""
+	for _, l := range lines {
+		data += l + "\n"
+	}
+	if err := os.WriteFile(filepath.Join(dir, "s.jsonl"), []byte(data), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got := (&Prototypes{}).Find(session.Transcript{Dir: dir, ID: "s"})
+	if len(got) != 3 {
+		t.Fatalf("got %d prototypes: %+v", len(got), got)
+	}
+	if got[0].URL != "https://claude.ai/artifact/VuBiS5" || got[0].Title != "Bathroom Floorplan v2" || got[0].Kind != session.PrototypeHTML {
+		t.Fatalf("got[0] = %+v", got[0])
+	}
+	if got[1].URL != "https://claude.ai/artifact/Des1" || got[1].Kind != session.PrototypeDesign {
+		t.Fatalf("got[1] = %+v", got[1])
+	}
+	if got[2].URL != "https://claude.ai/artifact/Sld1" || got[2].Kind != session.PrototypeOther {
+		t.Fatalf("got[2] = %+v", got[2])
+	}
+}
+
 func TestPrototypesRecordsAndFindsSelfHostedPagesByConversation(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "prototypes.json")

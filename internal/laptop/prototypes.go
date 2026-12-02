@@ -183,43 +183,101 @@ func (s *scanned) scan(path string) {
 	s.offset += int64(end + 1)
 }
 
-// designType is the Design Artifact type. A publish result names the type
-// its artifact was made from; a plain HTML page names none.
-const designType = "https://claude.ai/artifact/QKN21svewxgyPb6SYRqWnd"
+// designTypeURL and designTypeSlug identify the Design Artifact type. A
+// publish result names the type its artifact was made from; a plain HTML page
+// names none.
+const (
+	designTypeURL  = "https://claude.ai/artifact/QKN21svewxgyPb6SYRqWnd"
+	designTypeSlug = "bcd2878f-a88d-4094-a616-8e39d8a5fd8a"
+)
+
+type artifactResult struct {
+	URL        string `json:"url"`
+	Title      string `json:"title"`
+	ArtifactID string `json:"artifact_id"`
+	Slug       string `json:"slug"`
+	Version    string `json:"version"`
+	Type       *struct {
+		URL  string `json:"url"`
+		Slug string `json:"slug"`
+	} `json:"type"`
+}
 
 // publishedPrototype reads an Artifact publish result. Reads and listings of
 // artifacts carry no version, so only a publish yields a prototype.
 func publishedPrototype(line []byte) (session.Prototype, bool) {
-	if !bytes.Contains(line, []byte(`"toolUseResult"`)) || !bytes.Contains(line, []byte(`"artifact_id"`)) {
+	if !bytes.Contains(line, []byte(`"toolUseResult"`)) || !bytes.Contains(line, []byte("https://claude.ai/")) {
 		return session.Prototype{}, false
 	}
 	var e struct {
 		Timestamp time.Time       `json:"timestamp"`
 		Result    json.RawMessage `json:"toolUseResult"`
+		MCPMeta   *struct {
+			Meta *struct {
+				ServerInfo *struct {
+					Name string `json:"name"`
+				} `json:"io.modelcontextprotocol/serverInfo"`
+			} `json:"_meta"`
+		} `json:"mcpMeta"`
 	}
 	if json.Unmarshal(line, &e) != nil {
 		return session.Prototype{}, false
 	}
-	var r struct {
-		URL        string `json:"url"`
-		Title      string `json:"title"`
-		ArtifactID string `json:"artifact_id"`
-		Version    string `json:"version"`
-		Type       *struct {
-			URL string `json:"url"`
-		} `json:"type"`
+	if e.MCPMeta != nil && e.MCPMeta.Meta != nil && e.MCPMeta.Meta.ServerInfo != nil &&
+		e.MCPMeta.Meta.ServerInfo.Name != "" && e.MCPMeta.Meta.ServerInfo.Name != "artifacts" {
+		return session.Prototype{}, false
 	}
-	if json.Unmarshal(e.Result, &r) != nil || r.ArtifactID == "" || r.Version == "" || !strings.HasPrefix(r.URL, "https://claude.ai/") {
+	r, ok := decodeArtifactResult(e.Result)
+	if !ok {
 		return session.Prototype{}, false
 	}
 	kind := session.PrototypeHTML
 	if r.Type != nil {
 		kind = session.PrototypeOther
-		if r.Type.URL == designType {
+		if r.Type.URL == designTypeURL || r.Type.Slug == designTypeSlug {
 			kind = session.PrototypeDesign
 		}
 	}
 	return session.Prototype{URL: r.URL, Title: r.Title, Kind: kind, At: e.Timestamp}, true
+}
+
+// decodeArtifactResult accepts both the built-in Artifact tool's object result
+// and the claude-artifacts MCP server's array of text content blocks.
+func decodeArtifactResult(raw json.RawMessage) (artifactResult, bool) {
+	raw = bytes.TrimSpace(raw)
+	if len(raw) == 0 {
+		return artifactResult{}, false
+	}
+	if raw[0] == '{' {
+		var r artifactResult
+		if json.Unmarshal(raw, &r) == nil && validArtifactPublish(r) {
+			return r, true
+		}
+		return artifactResult{}, false
+	}
+	if raw[0] == '[' {
+		var blocks []struct {
+			Type string `json:"type"`
+			Text string `json:"text"`
+		}
+		if json.Unmarshal(raw, &blocks) != nil {
+			return artifactResult{}, false
+		}
+		for _, b := range blocks {
+			if b.Type != "text" || !strings.Contains(b.Text, "https://claude.ai/") {
+				continue
+			}
+			var r artifactResult
+			if json.Unmarshal([]byte(b.Text), &r) == nil && validArtifactPublish(r) {
+				return r, true
+			}
+		}
+	}
+	return artifactResult{}, false
+}
+
+func validArtifactPublish(r artifactResult) bool {
+	return (r.ArtifactID != "" || r.Slug != "") && r.Version != "" && strings.HasPrefix(r.URL, "https://claude.ai/")
 }
 
 func newestPrototypes(found map[string]session.Prototype) []session.Prototype {
