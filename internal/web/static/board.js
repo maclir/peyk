@@ -221,6 +221,19 @@ export function quickAction(s, ready) {
   return s.cleared ? "stop" : "clearstop";
 }
 
+// The worker's commands in the menu's order, "|" where the menu draws a rule.
+export function workerActions(s, busy) {
+  const stopped = s.aoe_status === "stopped";
+  const free = !s.cleared && !busy;
+  return [
+    free ? "clear" : null,
+    stopped ? "start" : "restart",
+    stopped ? null : "|",
+    stopped ? null : "stop",
+    stopped || !free ? null : "clearstop",
+  ].filter(Boolean);
+}
+
 // The picker shows recently active projects first; never-active ones follow
 // by name.
 export function sortProjects(projects) {

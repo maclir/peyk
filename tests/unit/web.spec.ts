@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 // @ts-expect-error plain browser modules without type declarations
 import { renderMarkdown } from '../../internal/web/static/markdown.js';
 // @ts-expect-error plain browser modules without type declarations
-import { STALE_AFTER_MS, ago, answerText, cardProgress, ciStatus, actionsLeft, hasProgress, laptopOnline, mergeReply, progressLine, pushLabel, quickAction, replyFields, shareSessions, sortSessions, tags, toolAction, nextPrototype, usageLeft, antigravityLeft, tightest, quotaState, MODEL_POOLS, modelFamily, modelName, antigravityPools, modelBase, modelVersions, sessionModel, modelSwitchState, onDefaultBranch, waitingReplies, LENSES, DEFAULT_IDEATE, isProjectLens, ideateText, toggleLens, pruneProjectLenses, openIdeas, ideaCount, ideaTaskText, lensName, activeIdeaDiscussion, ideaDiscussionSession } from '../../internal/web/static/board.js';
+import { STALE_AFTER_MS, ago, answerText, cardProgress, ciStatus, actionsLeft, hasProgress, laptopOnline, mergeReply, progressLine, pushLabel, quickAction, workerActions, replyFields, shareSessions, sortSessions, tags, toolAction, nextPrototype, usageLeft, antigravityLeft, tightest, quotaState, MODEL_POOLS, modelFamily, modelName, antigravityPools, modelBase, modelVersions, sessionModel, modelSwitchState, onDefaultBranch, waitingReplies, LENSES, DEFAULT_IDEATE, isProjectLens, ideateText, toggleLens, pruneProjectLenses, openIdeas, ideaCount, ideaTaskText, lensName, activeIdeaDiscussion, ideaDiscussionSession } from '../../internal/web/static/board.js';
 
 describe('renderMarkdown', () => {
   it('escapes markup in replies', () => {
@@ -74,6 +74,14 @@ describe('board', () => {
     expect(quickAction(w('idle', 'unpushed'), true)).toBe('clearnext');
     expect(quickAction(w('idle', 'idle', true), true)).toBeNull();
     for (const state of ['working', 'needs_input', 'error', 'dirty']) expect(quickAction(w('idle', state), false)).toBeNull();
+  });
+
+  it('lists the worker commands a state allows, in menu order', () => {
+    expect(workerActions({ aoe_status: 'idle', cleared: false }, false)).toEqual(['clear', 'restart', '|', 'stop', 'clearstop']);
+    expect(workerActions({ aoe_status: 'idle', cleared: true }, false)).toEqual(['restart', '|', 'stop']);
+    expect(workerActions({ aoe_status: 'running', cleared: false }, true)).toEqual(['restart', '|', 'stop']);
+    expect(workerActions({ aoe_status: 'stopped', cleared: false }, false)).toEqual(['clear', 'start']);
+    expect(workerActions({ aoe_status: 'stopped', cleared: true }, false)).toEqual(['start']);
   });
 
   it('sorts by group, then by a waiting notification, then by inbox size, then by title', () => {

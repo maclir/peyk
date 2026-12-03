@@ -545,7 +545,8 @@ test.describe('signed in', () => {
     await expect(page.locator('.reply.pending')).toHaveText('Working…');
   });
 
-  test('a stopped worker can be started and a running one restarted, each signed', async () => {
+  test('a stopped worker can be started and a running one restarted, each signed from the menu on a narrow header', async () => {
+    await page.setViewportSize({ width: 390, height: page.viewportSize()!.height });
     await put(page, 'sessions/z', { id: 'z', title: 'zzz', path: '/c/zzz', aoe_status: 'stopped', state: 'idle', updated_at: new Date() });
     await page.goto('/app/#s-z');
     await passkeyOn(page);
@@ -575,6 +576,7 @@ test.describe('signed in', () => {
     await put(page, `commands/${restart.name.split('/').pop()}`, { ...plain(restart.fields), status: 'done' });
     await expect(page.locator('.dhead .outcome')).toHaveText('Restarted');
     await page.request.delete(`${FIRESTORE}/sessions/z`, { headers: admin });
+    await page.setViewportSize({ width: 1024, height: page.viewportSize()!.height });
   });
 
   test('a worker names its model, switches it, and moves to another tool from the sheet, signed', async () => {
@@ -2015,6 +2017,7 @@ test.describe('signed in', () => {
   });
 
   test('a worker is cleared on its own and shows a new conversation', async () => {
+    await page.setViewportSize({ width: 390, height: page.viewportSize()!.height });
     const git = { branch: 'main', upstream: 'origin/main', unpushed: 0, dirty: 0 };
     await put(page, 'sessions/k', { id: 'k', title: 'knip', path: '/c/knip', aoe_status: 'idle', state: 'idle', updated_at: new Date(), cleared: false, git });
     await page.goto('/app/#s-k');
@@ -2038,9 +2041,11 @@ test.describe('signed in', () => {
     await expect(page.locator('.card', { hasText: 'knip' }).locator('.msg')).toHaveText('New conversation');
     await expect(page.locator('.card', { hasText: 'knip' }).locator('.tag')).toHaveCount(0);
     await expect(page.locator('.card', { hasText: 'hamta' }).getByText('New conversation')).toHaveCount(0);
+    await page.setViewportSize({ width: 1024, height: page.viewportSize()!.height });
   });
 
-  test('Clear and stop sends one signed stop that clears', async () => {
+  test('Clear and stop in the narrow menu sends one signed stop that clears', async () => {
+    await page.setViewportSize({ width: 390, height: page.viewportSize()!.height });
     await put(page, 'sessions/c', { id: 'c', title: 'cleo', path: '/c/cleo', aoe_status: 'idle', state: 'idle', updated_at: new Date(), cleared: false });
     await page.goto('/app/#s-c');
     await passkeyOn(page);
@@ -2058,6 +2063,30 @@ test.describe('signed in', () => {
     await expect(page.getByRole('menuitem', { name: 'Stop worker' })).toBeVisible();
     await expect(page.getByRole('menuitem', { name: 'Clear and stop' })).toHaveCount(0);
     await page.request.delete(`${FIRESTORE}/sessions/c`, { headers: admin });
+    await page.setViewportSize({ width: 1024, height: page.viewportSize()!.height });
+  });
+
+  test('a wide header shows the suggested action tinted, then the other commands as icons without a menu', async () => {
+    await put(page, 'sessions/wa', { id: 'wa', title: 'wide', path: '/c/wide', aoe_status: 'idle', state: 'idle', updated_at: new Date(), cleared: false });
+    await page.goto('/app/#s-wa');
+    await passkeyOn(page);
+    const head = page.locator('.dhead');
+    await expect(head.getByRole('button', { name: 'Worker actions' })).toHaveCount(0);
+    await expect(head.locator('button.suggest.danger')).toHaveAccessibleName('Clear and stop');
+    await expect(head.locator('.wsep')).toBeVisible();
+    for (const name of ['Clear conversation', 'Restart worker', 'Stop worker']) await expect(head.getByRole('button', { name, exact: true })).toBeVisible();
+    await head.getByRole('button', { name: 'Restart worker' }).click();
+    await expect(head.locator('.outcome')).toHaveText('Waiting for the laptop…');
+    const sent = (await list(page, 'commands')).filter((c) => JSON.parse(c.fields.payload.stringValue).session === 'wa');
+    expect(sent.map((c) => JSON.parse(c.fields.payload.stringValue))).toEqual([expect.objectContaining({ type: 'restart', session: 'wa' })]);
+
+    await page.setViewportSize({ width: 390, height: page.viewportSize()!.height });
+    await expect(head.getByRole('button', { name: 'Restart worker' })).toHaveCount(0);
+    await expect(head.locator('.wsep')).toBeHidden();
+    await expect(head.locator('button.suggest')).toBeVisible();
+    await expect(head.getByRole('button', { name: 'Worker actions' })).toBeVisible();
+    await page.setViewportSize({ width: 1024, height: page.viewportSize()!.height });
+    await page.request.delete(`${FIRESTORE}/sessions/wa`, { headers: admin });
   });
 
   test('the quick action beside the inbox clears and stops a finished worker in one tap', async () => {

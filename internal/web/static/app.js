@@ -1,5 +1,5 @@
 import { renderMarkdown } from "./markdown.js";
-import { STATES, actionsLeft, activity, ago, usageLeft, antigravityLeft, tightest, quotaState, MODEL_POOLS, antigravityPools, modelVersions, sessionModel, modelSwitchState, answerText, awaitingReply, cardProgress, currentTask, filterQueue, hasProgress, laptopOnline, mergeReply, monogram, pendingLabel, pushLabel, queue, queueCounts, quickAction, rankAt, topRank, replyFields, resumeAction, doneError, searchProjects, sentState, sentTasks, shareSessions, sortProjects, sortSessions, tags, toolAction, waitingReplies, withDelivered, failedReplyLanded, PROTOTYPE_KINDS, prototypeKind, nextPrototype, LENSES, IDEA_LIMITS, DEFAULT_IDEATE, isProjectLens, lensName, ideateText, toggleLens, pruneProjectLenses, openIdeas, ideaCount, ideaTaskText, activeIdeaDiscussion, ideaDiscussionSession } from "./board.js";
+import { STATES, actionsLeft, activity, ago, usageLeft, antigravityLeft, tightest, quotaState, MODEL_POOLS, antigravityPools, modelVersions, sessionModel, modelSwitchState, answerText, awaitingReply, cardProgress, currentTask, filterQueue, hasProgress, laptopOnline, mergeReply, monogram, pendingLabel, pushLabel, queue, queueCounts, quickAction, workerActions, rankAt, topRank, replyFields, resumeAction, doneError, searchProjects, sentState, sentTasks, shareSessions, sortProjects, sortSessions, tags, toolAction, waitingReplies, withDelivered, failedReplyLanded, PROTOTYPE_KINDS, prototypeKind, nextPrototype, LENSES, IDEA_LIMITS, DEFAULT_IDEATE, isProjectLens, lensName, ideateText, toggleLens, pruneProjectLenses, openIdeas, ideaCount, ideaTaskText, activeIdeaDiscussion, ideaDiscussionSession } from "./board.js";
 import { createDraftStore, createImageDraftStore } from "./drafts.js";
 import { MAX_IMAGES, imageID, orphanedImages, prepareImage } from "./images.js";
 import * as passkey from "./passkey.js";
@@ -140,6 +140,14 @@ liveEl.setAttribute("role", "status");
 const SETTLED_MS = 3000;
 // The commands a worker's header sends.
 const WORKER_COMMANDS = ["clear", "start", "restart", "stop"];
+// label names the command in its result line; item names it in the menu.
+const WORKER_ACTION = {
+  clear: { cmd: "clear", icon: "broom", label: "Clear", item: "Clear conversation" },
+  start: { cmd: "start", icon: "play", label: "Start", item: "Start worker" },
+  restart: { cmd: "restart", icon: "restart", label: "Restart", item: "Restart worker" },
+  stop: { cmd: "stop", icon: "stop", label: "Stop", item: "Stop worker" },
+  clearstop: { cmd: "stop", icon: "clearstop", label: "Clear and stop", item: "Clear and stop", fields: { clear: true }, danger: true },
+};
 // A worker command's success, by the label its failure names.
 const DONE = { Clear: "Cleared", Start: "Started", Restart: "Restarted", Stop: "Stopped", "Clear and stop": "Cleared and stopped" };
 
@@ -2303,8 +2311,7 @@ async function start(cfg) {
           h("div", { class: "dtitle" },
             h("h2", {}, s.title, chip(st)),
             h("div", { class: "tags" }, modelChip(s), tagList(s, true))),
-          quickButton(s, action),
-          workerMenu(s, busy)),
+          headerActions(s, busy, action)),
         outcomeLine(`worker:${s.id}`),
       ),
       next || task ? nowAndNext(task, next, now) : null,
@@ -2604,33 +2611,45 @@ async function start(cfg) {
         h("div", { class: "sheetbody" }, body)));
   }
 
-  // Clear, start, restart and stop share a menu so the worker's name and
-  // state keep the header's width on a phone.
+  // The suggested action leads, tinted. With room, the rest follow as icons;
+  // on a narrow header they share a menu so the worker's name and state keep
+  // the width. Clearing for the next task is offered beside that task.
+  function headerActions(s, busy, action) {
+    const suggested = action === "clearnext" ? null : action;
+    const rest = workerActions(s, busy).filter((a) => a !== "|" && a !== suggested);
+    return h("div", { class: "wacts" },
+      suggested ? actionButton(s, suggested, "suggest") : null,
+      suggested && rest.length ? h("span", { class: "wsep roomy", "aria-hidden": "true" }) : null,
+      rest.map((a) => actionButton(s, a, "roomy")),
+      workerMenu(s, busy));
+  }
+
+  // The header's buttons share the menu's busy keys, so either shows the
+  // other's command as pending.
+  function actionButton(s, a, cls) {
+    const w = WORKER_ACTION[a];
+    const label = cls === "suggest" ? w.label : w.item;
+    return busyButton(`${w.cmd}:${s.id}`, { type: "button", class: `icon tool ${cls}${w.danger ? " danger" : ""}`, title: label, "aria-label": label,
+      onclick: () => workerCommand(s, w.cmd, w.label, w.fields) },
+    icon(w.icon));
+  }
+
   function workerMenu(s, busy) {
     const key = `worker:${s.id}`;
     const open = state.menu === key;
-    const run = (cmd, label, fields = {}) => {
-      state.menu = null;
-      workerCommand(s, cmd, label, fields);
+    const item = (a) => {
+      if (a === "|") return h("hr");
+      const w = WORKER_ACTION[a];
+      return busyButton(`${w.cmd}:${s.id}`, { type: "button", role: "menuitem", class: w.danger ? "danger" : null,
+        onclick: () => { state.menu = null; workerCommand(s, w.cmd, w.label, w.fields); } },
+      icon(w.icon), w.item);
     };
-    const item = (cmd, ico, label, cls) => busyButton(`${cmd}:${s.id}`, { type: "button", role: "menuitem", class: cls,
-      onclick: () => run(cmd, `${cmd[0].toUpperCase()}${cmd.slice(1)}`) },
-    icon(ico), label);
-    const clearStop = h("button", { type: "button", role: "menuitem", class: "danger",
-      onclick: () => run("stop", "Clear and stop", { clear: true }) },
-    icon("clearstop"), "Clear and stop");
-    const stopped = s.aoe_status === "stopped";
     const pending = WORKER_COMMANDS.some((c) => state.busy.has(`${c}:${s.id}`));
     return h("div", { class: "wmenu" },
       h("button", { type: "button", class: pending ? "icon tool busy" : "icon tool", "aria-label": "Worker actions", "aria-haspopup": "menu", "aria-expanded": String(open), "aria-busy": pending ? "true" : null,
         onclick: () => { state.menu = open ? null : key; render(); } }, icon("more")),
       open ? h("div", { class: "pop", role: "menu", onkeydown: (e) => { if (e.key === "Escape") { state.menu = null; render(); } } },
-        s.cleared || busy ? null : item("clear", "broom", "Clear conversation"),
-        stopped ? item("start", "play", "Start worker") : item("restart", "restart", "Restart worker"),
-        stopped ? null : h("hr"),
-        stopped ? null : item("stop", "stop", "Stop worker"),
-        stopped || s.cleared || busy ? null : clearStop,
-      ) : null);
+        workerActions(s, busy).map(item)) : null);
   }
 
   // The header's commands share one result line, which shows the latest.
@@ -2856,20 +2875,6 @@ async function start(cfg) {
           expanded ? "Show less" : "Show full task")));
     })() : null;
     return h("div", { class: "nownext" }, nextRow, taskRow);
-  }
-
-  // The quick action shares the menu's busy keys, so either shows the other's
-  // command as pending. Clearing for the next task is offered beside that task.
-  function quickButton(s, action) {
-    if (!action || action === "clearnext") return null;
-    const [cmd, ico, label, fields] = {
-      start: ["start", "play", "Start", {}],
-      stop: ["stop", "stop", "Stop", {}],
-      clearstop: ["stop", "clearstop", "Clear and stop", { clear: true }],
-    }[action];
-    return busyButton(`${cmd}:${s.id}`, { type: "button", class: "icon tool", title: label, "aria-label": label,
-      onclick: () => workerCommand(s, cmd, label, fields) },
-    icon(ico));
   }
 
   function addButton(project, from) {
