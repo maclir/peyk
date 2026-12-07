@@ -1934,7 +1934,7 @@ async function start(cfg) {
         : s.message ? oneLine(s.message.text)
         : st.label;
       return h("button", { type: "button", class: "prow", onclick: () => shareToSession(s) },
-        h("span", { class: "facewrap" }, face(projectOf(s), s.title, "lg"), h("span", { class: `sdot ${st.tone}` })),
+        h("span", { class: "facewrap" }, face(projectOf(s), s.title, "lg")),
         h("span", { class: "pmain" },
           h("span", { class: "sharetop" },
             h("span", { class: "pname" }, s.title),
@@ -2231,7 +2231,7 @@ async function start(cfg) {
         : s.message ? h("span", { class: "msg" }, oneLine(s.message.text)) : null;
       out.push(
         h("a", { class: s.notified ? "card notified" : "card", href: `#s-${encodeURIComponent(s.id)}`, "aria-current": s.id === selected ? "page" : null },
-          h("span", { class: s.aoe_status === "stopped" ? "facewrap stopped" : "facewrap" }, face(projectOf(s), s.title, "md"), h("span", { class: `sdot ${st.tone}` })),
+          h("span", { class: s.aoe_status === "stopped" ? "facewrap stopped" : "facewrap" }, face(projectOf(s), s.title, "md")),
           h("span", { class: "cbody" },
             // The group heading names the state; only Needs you holds more than one.
             h("span", { class: "top" },
@@ -2307,7 +2307,7 @@ async function start(cfg) {
     return h("article", { class: "detail" },
       h("div", { class: "dhead" },
         h("div", { class: "drow" },
-          h("span", { class: s.aoe_status === "stopped" ? "facewrap stopped" : "facewrap" }, face(projectOf(s), s.title, "lg"), h("span", { class: `sdot ${st.tone}` })),
+          h("span", { class: s.aoe_status === "stopped" ? "facewrap stopped" : "facewrap" }, face(projectOf(s), s.title, "lg")),
           h("div", { class: "dtitle" },
             h("h2", {}, s.title, chip(st)),
             h("div", { class: "tags" }, modelChip(s), tagList(s, true))),
