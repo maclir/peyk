@@ -628,7 +628,9 @@ type toolUse struct {
 }
 
 // PendingQuestion returns the dialog the session's agent has open: its latest
-// AskUserQuestion call that has no result yet. Only the session's own
+// AskUserQuestion call that has no result yet and no prompt after it. A
+// session killed with its dialog open and resumed never records a result, so
+// a later prompt is what closes that question. Only the session's own
 // transcript is read, because a question is answered in that session alone.
 func PendingQuestion(t session.Transcript) *session.Question {
 	return (&transcriptView{t: t}).pendingQuestion()
@@ -651,7 +653,7 @@ func pendingQuestionInLines(lines [][]byte) *session.Question {
 			if p.Type != "tool_use" || p.Name != askTool || len(p.Input.Questions) == 0 {
 				continue
 			}
-			if hasResult(lines[i+1:], p.ID) {
+			if hasResult(lines[i+1:], p.ID) || promptedAfter(lines[i+1:]) {
 				return nil
 			}
 			return &session.Question{ID: p.ID, At: e.Timestamp, Items: p.Input.Questions}
@@ -676,6 +678,16 @@ func Outcome(t session.Transcript, id string) (done, refused bool) {
 }
 
 func hasResult(lines [][]byte, id string) bool { return resultLine(lines, id) != nil }
+
+func promptedAfter(lines [][]byte) bool {
+	for _, l := range lines {
+		var e entry
+		if json.Unmarshal(l, &e) == nil && e.humanPrompt() != "" {
+			return true
+		}
+	}
+	return false
+}
 
 func resultLine(lines [][]byte, id string) []byte {
 	needle := []byte(`"tool_use_id":"` + id + `"`)

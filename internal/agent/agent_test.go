@@ -1232,6 +1232,38 @@ func TestAntigravityTranscriptWritesRefreshOnConversationOrExchangeChanges(t *te
 	}
 }
 
+func TestClaudeTranscriptWriteThatOpensADialogRefreshes(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "s.jsonl")
+	prompt := `{"type":"user","isSidechain":false,"timestamp":"2026-11-14T09:00:00Z","origin":{"kind":"human"},"message":{"role":"user","content":"write the quiz"}}` + "\n"
+	if err := os.WriteFile(path, []byte(prompt), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	c := &fakeCollector{}
+	c.set(session.Snapshot{ID: "p", Title: "popq", Path: "/c/popq", State: session.Working, Transcript: session.Transcript{Dir: dir, ID: "s"}})
+	a := newAgent(c, store.NewMemory())
+	if err := a.Refresh(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.RefreshReplies(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if c.count() != 1 {
+		t.Fatalf("mid-turn write without a dialog caused %d full refreshes", c.count()-1)
+	}
+	ask := `{"type":"assistant","isSidechain":false,"timestamp":"2026-11-14T09:05:00Z","message":{"content":[{"type":"tool_use","id":"toolu_1","name":"AskUserQuestion","input":{"questions":[{"question":"Publish?","header":"Publish","multiSelect":false,"options":[{"label":"Yes","description":""},{"label":"No","description":""}]}]}}]}}` + "\n"
+	if err := os.WriteFile(path, []byte(prompt+ask), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.RefreshReplies(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if c.count() != 2 {
+		t.Fatalf("opened dialog: refreshes = %d, want 2", c.count())
+	}
+}
+
 func TestAntigravityMidTurnProgressPublishesWithoutAFullRefresh(t *testing.T) {
 	ctx := context.Background()
 	app := t.TempDir()

@@ -113,9 +113,17 @@ func statusChecksBackground(status string) bool {
 // process lifecycle states (stopped, starting, creating, error). For a live
 // Antigravity session, aoe's own idle/waiting/running guess misreads the
 // "esc to cancel" footer as waiting and lags turn starts, so antigravityStatus
-// derives the live status directly.
+// derives the live status directly. A live Claude Code session with an open
+// dialog is waiting whatever aoe says: aoe overwrites its own hook's
+// "waiting" with "idle" when it reads the dialog's pane.
 func (c Collector) activity(ctx context.Context, s AoeSession, v *transcriptView) string {
 	if v.t.Tool != session.Antigravity {
+		switch s.Status {
+		case "idle", "running", "waiting":
+			if v.pendingQuestion() != nil {
+				return "waiting"
+			}
+		}
 		return s.Status
 	}
 	switch s.Status {

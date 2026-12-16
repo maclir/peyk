@@ -785,6 +785,11 @@ func (a *Agent) RefreshReplies(ctx context.Context) error {
 		if s.Question != nil {
 			return a.Refresh(ctx)
 		}
+		// A dialog opens mid-turn with no hook that pings peyk; the
+		// transcript edit recording it is the only event.
+		if s.Tool != session.Antigravity && s.State == session.Working && laptop.PendingQuestion(s.Transcript) != nil {
+			return a.Refresh(ctx)
+		}
 		if s.Tool == session.Antigravity {
 			moved, ex := a.antigravityMoved(ctx, s)
 			if moved {

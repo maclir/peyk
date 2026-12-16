@@ -749,6 +749,47 @@ func TestPendingQuestionIsGoneOnceAnswered(t *testing.T) {
 	}
 }
 
+func TestPendingQuestionIsClosedByALaterPrompt(t *testing.T) {
+	claude := t.TempDir()
+	work := "/Users/me/code/knip"
+	writeTranscript(t, claude, work, "s", time.Now(),
+		ask("2026-11-14T09:00:00Z", "toolu_1"),
+		human("2026-11-14T10:00:00Z", `"carry on"`),
+	)
+	if q := PendingQuestion(session.Transcript{Dir: TranscriptDir(claude, work), ID: "s"}); q != nil {
+		t.Fatalf("question abandoned by a resumed session still pending: %+v", q)
+	}
+}
+
+func TestAnOpenDialogMakesALiveClaudeSessionNeedInputWhateverAoeSays(t *testing.T) {
+	claude := t.TempDir()
+	work := "/Users/me/code/popq"
+	writeTranscript(t, claude, work, "s", time.Now(),
+		human("2026-11-14T09:00:00Z", `"write the quiz"`),
+		ask("2026-11-14T09:05:00Z", "toolu_1"),
+	)
+	notGit := func(context.Context, string, string, ...string) ([]byte, error) {
+		return nil, errors.New("not a repository")
+	}
+	c := Collector{Run: notGit, ClaudeDirs: []string{claude}, Now: time.Now}
+	for status, want := range map[string]session.State{
+		"idle":     session.NeedsInput,
+		"running":  session.NeedsInput,
+		"waiting":  session.NeedsInput,
+		"stopped":  session.Stopped,
+		"error":    session.Error,
+		"starting": session.Working,
+	} {
+		s := c.Snapshot(context.Background(), AoeSession{ID: "p", Path: work, Tool: "claude", Status: status, AgentSessionID: "s"})
+		if s.State != want {
+			t.Errorf("aoe %s: state = %v, want %v", status, s.State, want)
+		}
+		if hasQuestion := s.Question != nil && s.Question.ID == "toolu_1"; hasQuestion != (want == session.NeedsInput) {
+			t.Errorf("aoe %s: question = %+v", status, s.Question)
+		}
+	}
+}
+
 func launched(result string) string {
 	return `{"type":"user","isSidechain":false,"timestamp":"2026-11-17T14:00:00Z","message":{"content":[{"type":"tool_result","content":"started"}]},"toolUseResult":` + result + `}`
 }
