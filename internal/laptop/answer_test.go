@@ -86,6 +86,17 @@ func TestAnswerDismissesTheDialogThenSendsTheAnswer(t *testing.T) {
 	}
 }
 
+func TestAnswerReadsTheLowerCaseDialogFooter(t *testing.T) {
+	d := newDialog(t)
+	d.screen = "  Ask · Colour\n  ❯ 1. Red\n    2. Blue\n\n  ↑/↓ to navigate · enter to select · esc to cancel\n"
+	if err := d.answer(); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(strings.Join(d.calls, "\n"), "send-keys -t aoe_knip_7ab0c363 Escape") {
+		t.Fatalf("dialog not dismissed:\n%s", strings.Join(d.calls, "\n"))
+	}
+}
+
 func TestAnswerLeavesAScreenWithoutTheDialogAlone(t *testing.T) {
 	d := newDialog(t)
 	d.screen = "❯ \n"

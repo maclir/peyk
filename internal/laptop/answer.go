@@ -14,7 +14,9 @@ import (
 // ErrAnswered means the dialog was answered at the terminal first.
 var ErrAnswered = errors.New("the question was already answered on the laptop")
 
-// dialogHint is the key hint Claude Code prints under an open dialog.
+// dialogHint is the key hint Claude Code prints under an open dialog. Newer
+// versions print it in lower case, so dialogOnScreen ignores case; paneReady
+// does not, because Antigravity's lower-case footer sits under a live input.
 const dialogHint = "Esc to cancel"
 
 // Answer gives a session's open question dialog the answer in text.
@@ -61,7 +63,7 @@ func (a Aoe) Answer(ctx context.Context, id string, t session.Transcript, questi
 
 func dialogOnScreen(t session.Transcript, screen []byte, q *session.Question) bool {
 	if t.Tool != session.Antigravity {
-		return bytes.Contains(screen, []byte(dialogHint))
+		return bytes.Contains(bytes.ToLower(screen), bytes.ToLower([]byte(dialogHint)))
 	}
 	return antigravityDialogOnScreen(screen, q)
 }
