@@ -309,6 +309,7 @@ button.tool.inboxbtn { width: auto; min-width: 40px; padding: 0 8px; gap: 4px; }
 .qopt:has(input:checked) { border-color: var(--accent); }
 .qopt input { margin: 3px 0 0; flex: none; accent-color: var(--accent); }
 .qopt > span { display: flex; flex-direction: column; gap: 2px; min-width: 0; overflow-wrap: anywhere; font-size: 0.9rem; }
+.qdetail { margin: 0; max-height: 12rem; overflow: auto; background: var(--paper); padding: 8px 10px; border-radius: 8px; font-size: 0.8rem; white-space: pre-wrap; overflow-wrap: anywhere; }
 .qdesc { color: var(--muted); font-size: 0.8rem; }
 .qother { padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; font: inherit; font-size: 0.9rem; color: var(--ink); background: var(--bg); min-width: 0; }
 .qfoot { display: flex; align-items: center; gap: 10px; }

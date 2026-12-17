@@ -72,7 +72,11 @@ func (c Collector) Snapshot(ctx context.Context, s AoeSession) session.Snapshot 
 		defaultModel = SettingsModel(profileOf(t.Dir))
 	}
 	v := &transcriptView{t: t}
-	status := c.activity(ctx, s, v)
+	var permission *session.Question
+	if livestatus(s.Status) && v.pendingQuestion() == nil {
+		permission = c.Aoe.permissionPrompt(ctx, s.ID, v)
+	}
+	status := c.activity(ctx, s, v, permission != nil)
 	backgrounded := false
 	if statusChecksBackground(status) {
 		backgrounded = v.backgrounded()
@@ -94,7 +98,20 @@ func (c Collector) Snapshot(ctx context.Context, s AoeSession) session.Snapshot 
 		snap.AoeHooks = filepath.Join(c.AoeHooks, s.ID)
 	}
 	c.transcribe(&snap, v)
+	if snap.Question == nil && snap.State == session.NeedsInput {
+		snap.Question = permission
+	}
 	return snap
+}
+
+// livestatus reports whether aoe sees the agent running, between turns, or
+// waiting: the statuses in which a dialog can be open.
+func livestatus(status string) bool {
+	switch status {
+	case "idle", "running", "waiting":
+		return true
+	}
+	return false
 }
 
 // statusChecksBackground reports whether session.Derive consults backgrounded
@@ -114,15 +131,12 @@ func statusChecksBackground(status string) bool {
 // Antigravity session, aoe's own idle/waiting/running guess misreads the
 // "esc to cancel" footer as waiting and lags turn starts, so antigravityStatus
 // derives the live status directly. A live Claude Code session with an open
-// dialog is waiting whatever aoe says: aoe overwrites its own hook's
-// "waiting" with "idle" when it reads the dialog's pane.
-func (c Collector) activity(ctx context.Context, s AoeSession, v *transcriptView) string {
+// dialog or permission prompt is waiting whatever aoe says: aoe overwrites
+// its own hook's "waiting" with "idle" when it reads the dialog's pane.
+func (c Collector) activity(ctx context.Context, s AoeSession, v *transcriptView, permission bool) string {
 	if v.t.Tool != session.Antigravity {
-		switch s.Status {
-		case "idle", "running", "waiting":
-			if v.pendingQuestion() != nil {
-				return "waiting"
-			}
+		if livestatus(s.Status) && (permission || v.pendingQuestion() != nil) {
+			return "waiting"
 		}
 		return s.Status
 	}

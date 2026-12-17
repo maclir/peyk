@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 // @ts-expect-error plain browser modules without type declarations
 import { renderMarkdown } from '../../internal/web/static/markdown.js';
 // @ts-expect-error plain browser modules without type declarations
-import { STALE_AFTER_MS, ago, answerText, cardProgress, ciStatus, actionsLeft, hasProgress, laptopOnline, mergeReply, progressLine, pushLabel, quickAction, workerActions, replyFields, shareSessions, sortSessions, tags, toolAction, nextPrototype, usageLeft, antigravityLeft, tightest, quotaState, MODEL_POOLS, modelFamily, modelName, antigravityPools, modelBase, modelVersions, sessionModel, modelSwitchState, onDefaultBranch, waitingReplies, LENSES, DEFAULT_IDEATE, isProjectLens, ideateText, toggleLens, pruneProjectLenses, openIdeas, ideaCount, ideaTaskText, lensName, activeIdeaDiscussion, ideaDiscussionSession } from '../../internal/web/static/board.js';
+import { STALE_AFTER_MS, ago, answerText, questionSummary, cardProgress, ciStatus, actionsLeft, hasProgress, laptopOnline, mergeReply, progressLine, pushLabel, quickAction, workerActions, replyFields, shareSessions, sortSessions, tags, toolAction, nextPrototype, usageLeft, antigravityLeft, tightest, quotaState, MODEL_POOLS, modelFamily, modelName, antigravityPools, modelBase, modelVersions, sessionModel, modelSwitchState, onDefaultBranch, waitingReplies, LENSES, DEFAULT_IDEATE, isProjectLens, ideateText, toggleLens, pruneProjectLenses, openIdeas, ideaCount, ideaTaskText, lensName, activeIdeaDiscussion, ideaDiscussionSession } from '../../internal/web/static/board.js';
 
 describe('renderMarkdown', () => {
   it('escapes markup in replies', () => {
@@ -443,6 +443,24 @@ describe('answerText', () => {
   it('is empty until every question is answered', () => {
     expect(answerText(question, [{ chosen: ['Blue'] }])).toBe('');
     expect(answerText(question, [{ chosen: ['Blue'] }, { chosen: [], other: '  ' }])).toBe('');
+  });
+});
+
+describe('permission prompts', () => {
+  const question = {
+    id: 'toolu_9',
+    permission: true,
+    items: [{ question: 'Do you want to proceed?', header: 'Bash', detail: 'rm a.mp3', options: [{ label: 'Yes' }, { label: 'No' }] }],
+  };
+
+  it('answers with the chosen label or own words', () => {
+    expect(answerText(question, [{ chosen: ['Yes'] }])).toBe('Yes');
+    expect(answerText(question, [{ chosen: [], other: ' keep them ' }])).toBe('keep them');
+    expect(answerText(question, [{ chosen: [] }])).toBe('');
+  });
+
+  it('names the tool and what it would run', () => {
+    expect(questionSummary(question)).toBe('Asks to run Bash: rm a.mp3');
   });
 });
 

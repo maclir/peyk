@@ -1,5 +1,5 @@
 import { renderMarkdown } from "./markdown.js";
-import { STATES, actionsLeft, activity, ago, usageLeft, antigravityLeft, tightest, quotaState, MODEL_POOLS, antigravityPools, modelVersions, sessionModel, modelSwitchState, answerText, awaitingReply, cardProgress, currentTask, filterQueue, hasProgress, laptopOnline, mergeReply, monogram, pendingLabel, pushLabel, queue, queueCounts, quickAction, workerActions, rankAt, topRank, replyFields, resumeAction, doneError, searchProjects, sentState, sentTasks, shareSessions, sortProjects, sortSessions, tags, toolAction, waitingReplies, withDelivered, failedReplyLanded, PROTOTYPE_KINDS, prototypeKind, nextPrototype, LENSES, IDEA_LIMITS, DEFAULT_IDEATE, isProjectLens, lensName, ideateText, toggleLens, pruneProjectLenses, openIdeas, ideaCount, ideaTaskText, activeIdeaDiscussion, ideaDiscussionSession } from "./board.js";
+import { STATES, actionsLeft, activity, ago, usageLeft, antigravityLeft, tightest, quotaState, MODEL_POOLS, antigravityPools, modelVersions, sessionModel, modelSwitchState, answerText, questionSummary, awaitingReply, cardProgress, currentTask, filterQueue, hasProgress, laptopOnline, mergeReply, monogram, pendingLabel, pushLabel, queue, queueCounts, quickAction, workerActions, rankAt, topRank, replyFields, resumeAction, doneError, searchProjects, sentState, sentTasks, shareSessions, sortProjects, sortSessions, tags, toolAction, waitingReplies, withDelivered, failedReplyLanded, PROTOTYPE_KINDS, prototypeKind, nextPrototype, LENSES, IDEA_LIMITS, DEFAULT_IDEATE, isProjectLens, lensName, ideateText, toggleLens, pruneProjectLenses, openIdeas, ideaCount, ideaTaskText, activeIdeaDiscussion, ideaDiscussionSession } from "./board.js";
 import { createDraftStore, createImageDraftStore } from "./drafts.js";
 import { MAX_IMAGES, imageID, orphanedImages, prepareImage } from "./images.js";
 import * as passkey from "./passkey.js";
@@ -1927,7 +1927,7 @@ async function start(cfg) {
       const at = activity(s);
       const task = currentTask(state.tasks, s.id);
       const prog = cardProgress(s);
-      const summary = s.question ? `Asks: ${oneLine(s.question.items.map((q) => q.question).join(" · "))}`
+      const summary = s.question ? oneLine(questionSummary(s.question))
         : task ? oneLine(task.text)
         : prog ? oneLine(prog)
         : s.cleared ? "New conversation"
@@ -2224,7 +2224,7 @@ async function start(cfg) {
       const queued = inboxCount(s);
       const ideas = projectOf(s) ? ideaCount(state.ideas, projectOf(s).name) : 0;
       const prog = cardProgress(s);
-      const line = s.question ? h("span", { class: "msg ask" }, `Asks: ${oneLine(s.question.items.map((q) => q.question).join(" · "))}`)
+      const line = s.question ? h("span", { class: "msg ask" }, oneLine(questionSummary(s.question)))
         : prog ? h("span", { class: "msg pending working progline" }, oneLine(prog))
         : awaitingReply(s) ? h("span", { class: s.state === "working" ? "msg pending working" : "msg pending" }, pendingLabel(s))
         : s.cleared ? h("span", { class: "msg fresh" }, "New conversation")
@@ -3075,21 +3075,22 @@ async function start(cfg) {
     );
   }
 
-  // questionCard answers the session's open multiple-choice dialog. The
-  // laptop dismisses the dialog and sends the answers as a prompt, so the
-  // terminal can still answer until then.
+  // questionCard answers the session's open multiple-choice dialog or
+  // permission prompt. The laptop dismisses a dialog and sends the answers as
+  // a prompt, so the terminal can still answer until then; it picks a
+  // permission choice directly.
   function questionCard(s) {
     const q = s.question;
     if (!state.answers.has(q.id)) state.answers.set(q.id, q.items.map((_, i) => ({ chosen: [], other: textDrafts.get(`q:${q.id}:${i}`) ?? "" })));
     const picks = state.answers.get(q.id);
     const key = `answer:${s.id}`;
-    const send = busyButton(key, { type: "submit", class: "primary send" }, "Send answers");
+    const send = busyButton(key, { type: "submit", class: "primary send" }, q.permission ? "Send" : "Send answers");
     const sync = () => { send.disabled = state.busy.has(key) || !answerText(q, picks); };
     const items = q.items.map((item, i) => {
       const p = picks[i];
       const name = `q-${q.id}-${i}`;
       const draftKey = `q:${q.id}:${i}`;
-      const other = h("input", { type: "text", id: `qother-${q.id}-${i}`, class: "qother", placeholder: "Or type your own answer…", "aria-label": `Own answer: ${item.question}` });
+      const other = h("input", { type: "text", id: `qother-${q.id}-${i}`, class: "qother", placeholder: q.permission ? "Or decline and say what to do instead…" : "Or type your own answer…", "aria-label": `Own answer: ${item.question}` });
       other.value = p.other;
       const choices = item.options.map((o) => {
         const input = h("input", { type: item.multi_select ? "checkbox" : "radio", name, value: o.label });
@@ -3119,6 +3120,7 @@ async function start(cfg) {
       });
       return h("fieldset", { class: "qitem" },
         h("legend", {}, item.header ? h("span", { class: "qhead" }, item.header) : null, item.question),
+        item.detail ? h("pre", { class: "qdetail" }, item.detail) : null,
         item.multi_select ? h("span", { class: "qdesc" }, "Pick any") : null,
         choices, other);
     });
@@ -3132,9 +3134,9 @@ async function start(cfg) {
       }
     };
     return h("form", { class: "qcard", onsubmit: submit },
-      h("h3", {}, `${s.title} asks`),
+      h("h3", {}, q.permission ? `${s.title} asks to run ${q.items[0]?.header}` : `${s.title} asks`),
       items,
-      h("div", { class: "qfoot" }, h("span", { class: "hint" }, "Closes the dialog on the laptop and sends these answers."), send),
+      h("div", { class: "qfoot" }, h("span", { class: "hint" }, q.permission ? "Picks this on the laptop's prompt." : "Closes the dialog on the laptop and sends these answers."), send),
       outcomeLine(key));
   }
 

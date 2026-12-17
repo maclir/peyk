@@ -357,10 +357,25 @@ export function resumeAction(t, project, worker) {
   return { clear: !worker.cleared && worker.state !== "stopped", busy: project.free ? "" : project.busy || "busy" };
 }
 
+// questionSummary is one line naming what an open dialog or permission
+// prompt asks.
+export function questionSummary(question) {
+  if (question.permission) {
+    const item = question.items[0] || {};
+    return `Asks to run ${item.header}: ${item.detail || item.question}`;
+  }
+  return `Asks: ${question.items.map((q) => q.question).join(" · ")}`;
+}
+
 // answerText turns picks on the phone into the prompt the session gets after
 // its dialog is dismissed. picks[i] is { chosen: [labels], other: "" } for
-// question i. It returns "" until every question has an answer.
+// question i. It returns "" until every question has an answer. A permission
+// prompt's answer is the label of its choice, or own words that decline it.
 export function answerText(question, picks) {
+  if (question.permission) {
+    const p = picks[0] || {};
+    return String(p.other || "").trim() || p.chosen?.[0] || "";
+  }
   const lines = [];
   for (const [i, item] of question.items.entries()) {
     const p = picks[i] || {};

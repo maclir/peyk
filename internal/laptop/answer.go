@@ -26,6 +26,11 @@ const dialogHint = "Esc to cancel"
 // Esc is pressed.
 func (a Aoe) Answer(ctx context.Context, id string, t session.Transcript, question, text string, poll time.Duration) error {
 	q := PendingQuestion(t)
+	if q == nil {
+		if c := pendingCall(t); c != nil && c.ID == question {
+			return a.answerPermission(ctx, id, t, question, text, poll)
+		}
+	}
 	if q == nil || q.ID != question {
 		return ErrAnswered
 	}

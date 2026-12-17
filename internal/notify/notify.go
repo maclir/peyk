@@ -112,6 +112,9 @@ func ciBody(s session.Snapshot) string {
 // body is one plain line: the question asked, or the opening of the last
 // message. Git counts stay on the card; a lock screen has room for one thought.
 func body(s session.Snapshot) string {
+	if q := s.Question; q != nil && q.Permission && len(q.Items) > 0 {
+		return summary(q.Items[0].Header + ": " + q.Items[0].Detail)
+	}
 	if q := s.Question; q != nil && len(q.Items) > 0 {
 		line := summary(q.Items[0].Question)
 		if more := len(q.Items) - 1; more > 0 {

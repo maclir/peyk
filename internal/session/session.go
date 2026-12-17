@@ -247,18 +247,23 @@ const (
 	PrototypeAny    = "any"
 )
 
-// Question is one open AskUserQuestion dialog. ID is the tool call's id, so
-// an answer can name the dialog it was given for.
+// Question is one open AskUserQuestion dialog, or a tool permission prompt.
+// ID is the tool call's id, so an answer can name the dialog it was given for.
 type Question struct {
-	ID    string         `firestore:"id" json:"id"`
-	At    time.Time      `firestore:"at" json:"at"`
-	Items []QuestionItem `firestore:"items" json:"items"`
+	ID string    `firestore:"id" json:"id"`
+	At time.Time `firestore:"at" json:"at"`
+	// Permission marks a prompt asking to run the tool call, which has one
+	// item: the tool as Header and what it would do as Detail. Its answer is
+	// a choice's label, or text that declines the call.
+	Permission bool           `firestore:"permission" json:"permission,omitempty"`
+	Items      []QuestionItem `firestore:"items" json:"items"`
 }
 
 // QuestionItem is one tab of the dialog.
 type QuestionItem struct {
 	Question    string   `firestore:"question" json:"question"`
 	Header      string   `firestore:"header" json:"header"`
+	Detail      string   `firestore:"detail" json:"detail,omitempty"`
 	MultiSelect bool     `firestore:"multi_select" json:"multiSelect"`
 	Options     []Option `firestore:"options" json:"options"`
 }
