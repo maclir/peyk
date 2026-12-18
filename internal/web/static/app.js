@@ -228,7 +228,7 @@ async function start(cfg) {
     dismissing: null, discussing: null, modelFor: null, modelFresh: null, modelAsked: new Map(), modelMore: new Set(), moving: new Map(), models: null, laptop: null, usage: null, actions: null, version: null, user: null, picked: null, busy: new Set(), share: null,
     // The last word on a command, by its busy key, shown beside the control that sent it: { text, busy, tone }.
     outcomes: new Map(), added: null, settledIdeas: new Map(), loaded: new Set(), push: "unknown", editing: null, sends: new Map(), drafts: new Map(), protos: new Map(), images: new Map(),
-    filter: "ready", only: null, lastPicked: null, showDone: false, sideDone: false, factsOpen: false, menu: null, picking: false, pickFor: null, pickQuery: "",
+    filter: "ready", only: null, lastPicked: null, showDone: false, sideDone: false, menu: null, picking: false, pickFor: null, pickQuery: "",
     // The picker's edit mode, what it has ticked, and the last hide it can undo.
     hiding: false, hideSel: new Set(), showHidden: false, pickStatus: "", pickTone: "", undoHide: null,
     // The task sent from a worker's inbox; the inbox closes once it leaves the queue.
@@ -2324,7 +2324,6 @@ async function start(cfg) {
       convo,
       waitingReplyList(s),
       s.question ? questionCard(s) : null,
-      isWide ? null : facts(s, now),
       replyBox(s),
     );
   }
@@ -2346,7 +2345,6 @@ async function start(cfg) {
     return parts;
   }
 
-  // A render rebuilds the details, so their open state outlives it here.
   function facts(s, now) {
     const g = s.git;
     const rows = [["aoe", s.aoe_status], ["path", s.path]];
@@ -2357,7 +2355,7 @@ async function start(cfg) {
       rows.push(["push", pushLabel(g)]);
       rows.push(["tree", g.dirty ? `${g.dirty} changed files` : "clean"]);
     }
-    return h("details", { class: "facts", open: state.factsOpen ? "" : null, ontoggle: (e) => { state.factsOpen = e.currentTarget.open; } }, h("summary", {}, "Details"),
+    return h("div", { class: "facts", role: "group", "aria-label": "Details" },
       h("dl", {}, rows.flatMap(([k, v]) => [h("dt", {}, k), h("dd", {}, v)])));
   }
 
@@ -2368,7 +2366,7 @@ async function start(cfg) {
     const g = s.git;
     const p = projectOf(s);
     const out = [g && g.unpushed > 0 ? pushCard(s, now) : null];
-    if (!p) return [...out, facts(s, now)].filter(Boolean);
+    if (!p) return out.filter(Boolean);
     const list = queuedFor(p.name);
     const ideas = shownIdeas(p.name);
     const sent = sentTasks(state.tasks).filter((t) => t.project === p.name);
@@ -2383,7 +2381,6 @@ async function start(cfg) {
         h("div", { class: "rows" }, sent.map((t) => sentRow(t, now)))] : null,
       doneFold(state.sideDone, () => { state.sideDone = !state.sideDone; render(); }, p.name),
       state.sideDone ? doneList(p.name, now, true) : null,
-      facts(s, now),
     );
     return out.flat().filter(Boolean);
   }
@@ -2612,8 +2609,8 @@ async function start(cfg) {
   }
 
   // The suggested action leads, tinted. With room, the rest follow as icons;
-  // on a narrow header they share a menu so the worker's name and state keep
-  // the width. Clearing for the next task is offered beside that task.
+  // on a narrow header they fold into the menu above the worker's details so
+  // the worker's name and state keep the width. Clearing for the next task is offered beside that task.
   function headerActions(s, busy, action) {
     const suggested = action === "clearnext" ? null : action;
     const rest = workerActions(s, busy).filter((a) => a !== "|" && a !== suggested);
@@ -2638,18 +2635,18 @@ async function start(cfg) {
     const key = `worker:${s.id}`;
     const open = state.menu === key;
     const item = (a) => {
-      if (a === "|") return h("hr");
+      if (a === "|") return h("hr", { class: "fold" });
       const w = WORKER_ACTION[a];
-      return busyButton(`${w.cmd}:${s.id}`, { type: "button", role: "menuitem", class: w.danger ? "danger" : null,
+      return busyButton(`${w.cmd}:${s.id}`, { type: "button", role: "menuitem", class: w.danger ? "fold danger" : "fold",
         onclick: () => { state.menu = null; workerCommand(s, w.cmd, w.label, w.fields); } },
       icon(w.icon), w.item);
     };
     const pending = WORKER_COMMANDS.some((c) => state.busy.has(`${c}:${s.id}`));
     return h("div", { class: "wmenu" },
-      h("button", { type: "button", class: pending ? "icon tool busy" : "icon tool", "aria-label": "Worker actions", "aria-haspopup": "menu", "aria-expanded": String(open), "aria-busy": pending ? "true" : null,
+      h("button", { type: "button", class: pending ? "icon tool busy" : "icon tool", "aria-label": "Worker details and actions", "aria-haspopup": "menu", "aria-expanded": String(open), "aria-busy": pending ? "true" : null,
         onclick: () => { state.menu = open ? null : key; render(); } }, icon("more")),
       open ? h("div", { class: "pop", role: "menu", onkeydown: (e) => { if (e.key === "Escape") { state.menu = null; render(); } } },
-        workerActions(s, busy).map(item)) : null);
+        workerActions(s, busy).map(item), h("hr", { class: "fold" }), facts(s, Date.now())) : null);
   }
 
   // The header's commands share one result line, which shows the latest.

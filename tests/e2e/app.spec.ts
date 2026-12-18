@@ -234,7 +234,11 @@ test.describe('signed in', () => {
 
   test('push asks the laptop and shows its answer', async () => {
     await page.goto('/app/#s-k');
-    await expect(page.locator('.facts')).toContainText('main → origin/main');
+    await expect(page.locator('.facts')).toHaveCount(0);
+    await page.getByRole('button', { name: 'Worker details and actions' }).click();
+    await expect(page.getByRole('group', { name: 'Details' })).toContainText('main → origin/main');
+    await page.getByRole('button', { name: 'Worker details and actions' }).click();
+    await expect(page.getByRole('menu')).toHaveCount(0);
     await expect(page.locator('.dhead .tag.branch')).toHaveCount(0);
     const push = page.getByRole('button', { name: 'Push 2 commits' });
     await expect(push).toHaveText('2');
@@ -281,8 +285,7 @@ test.describe('signed in', () => {
     const side = page.getByRole('complementary', { name: 'Project' });
     await expect(rail.locator('a.card[aria-current="page"]')).toContainText('knip');
     await expect(side.getByRole('heading', { name: 'Unpushed commits · 2' })).toBeVisible();
-    await expect(side.locator('.facts')).not.toHaveAttribute('open');
-    await expect(side.locator(':scope > :last-child')).toHaveClass(/facts/);
+    await expect(page.locator('.facts')).toHaveCount(0);
     await expect(page.locator('footer.foot')).toHaveCount(0);
     await expect(page.locator('#hstat > #rev')).toHaveCount(0);
     await page.locator('#usage').click();
@@ -300,7 +303,7 @@ test.describe('signed in', () => {
     expect(revBox.dw).toBe(0);
     expect(revBox.line).toBe('hairline');
     await page.keyboard.press('Escape');
-    await expect(page.locator('#app .facts, #app .pushcard')).toHaveCount(0);
+    await expect(page.locator('#app .pushcard')).toHaveCount(0);
     await expect(side.locator('.task:not(.idea) .ttext')).toHaveText(['Wide queued']);
     await expect(side.locator('.task.idea .ititle')).toHaveText(['Wide idea']);
     await expect(side.getByRole('button', { name: 'Done' })).toHaveAttribute('aria-expanded', 'false');
@@ -550,7 +553,7 @@ test.describe('signed in', () => {
     await put(page, 'sessions/z', { id: 'z', title: 'zzz', path: '/c/zzz', aoe_status: 'stopped', state: 'idle', updated_at: new Date() });
     await page.goto('/app/#s-z');
     await passkeyOn(page);
-    const actions = page.getByRole('button', { name: 'Worker actions' });
+    const actions = page.getByRole('button', { name: 'Worker details and actions' });
     await actions.click();
     await expect(page.getByRole('menuitem', { name: 'Restart worker' })).toHaveCount(0);
     await expect(page.getByRole('menuitem', { name: 'Stop worker' })).toHaveCount(0);
@@ -2025,7 +2028,7 @@ test.describe('signed in', () => {
     await expect(page.locator('.detail h2 .chip.idle')).toHaveText('idle');
     await expect(page.locator('.dhead .tag')).toHaveCount(0);
     await expect(page.locator('.reply.sent.none')).toHaveText('Nothing sent yet.');
-    await page.getByRole('button', { name: 'Worker actions' }).click();
+    await page.getByRole('button', { name: 'Worker details and actions' }).click();
     await page.getByRole('menuitem', { name: 'Clear conversation' }).click();
     await expect(page.locator('.dhead .outcome')).toHaveText('Waiting for the laptop…');
     const cmd = (await list(page, 'commands')).find((c) => c.fields.type.stringValue === 'clear')!;
@@ -2035,7 +2038,7 @@ test.describe('signed in', () => {
       prompt: { text: '/clear', at: new Date() } });
     await expect(page.locator('.reply.sent:not(.none)')).toHaveText('/clear');
     await expect(page.locator('.reply.pending')).toHaveCount(0);
-    await page.getByRole('button', { name: 'Worker actions' }).click();
+    await page.getByRole('button', { name: 'Worker details and actions' }).click();
     await expect(page.getByRole('menuitem', { name: 'Clear conversation' })).toHaveCount(0);
     await page.goto('/');
     await expect(page.locator('.card', { hasText: 'knip' }).locator('.msg')).toHaveText('New conversation');
@@ -2049,7 +2052,7 @@ test.describe('signed in', () => {
     await put(page, 'sessions/c', { id: 'c', title: 'cleo', path: '/c/cleo', aoe_status: 'idle', state: 'idle', updated_at: new Date(), cleared: false });
     await page.goto('/app/#s-c');
     await passkeyOn(page);
-    await page.getByRole('button', { name: 'Worker actions' }).click();
+    await page.getByRole('button', { name: 'Worker details and actions' }).click();
     await page.getByRole('menuitem', { name: 'Clear and stop' }).click();
     await expect(page.getByRole('menu')).toHaveCount(0);
     await expect(page.locator('.dhead .outcome')).toHaveText('Waiting for the laptop…');
@@ -2059,19 +2062,22 @@ test.describe('signed in', () => {
     expect(sent[0].fields.grant).toBeDefined();
 
     await put(page, 'sessions/c', { id: 'c', title: 'cleo', path: '/c/cleo', aoe_status: 'idle', state: 'idle', updated_at: new Date(), cleared: true });
-    await page.getByRole('button', { name: 'Worker actions' }).click();
+    await page.getByRole('button', { name: 'Worker details and actions' }).click();
     await expect(page.getByRole('menuitem', { name: 'Stop worker' })).toBeVisible();
     await expect(page.getByRole('menuitem', { name: 'Clear and stop' })).toHaveCount(0);
     await page.request.delete(`${FIRESTORE}/sessions/c`, { headers: admin });
     await page.setViewportSize({ width: 1024, height: page.viewportSize()!.height });
   });
 
-  test('a wide header shows the suggested action tinted, then the other commands as icons without a menu', async () => {
+  test('a wide header shows the suggested action tinted, then the other commands as icons, and its menu only the details', async () => {
     await put(page, 'sessions/wa', { id: 'wa', title: 'wide', path: '/c/wide', aoe_status: 'idle', state: 'idle', updated_at: new Date(), cleared: false });
     await page.goto('/app/#s-wa');
     await passkeyOn(page);
     const head = page.locator('.dhead');
-    await expect(head.getByRole('button', { name: 'Worker actions' })).toHaveCount(0);
+    await head.getByRole('button', { name: 'Worker details and actions' }).click();
+    await expect(head.getByRole('group', { name: 'Details' })).toContainText('/c/wide');
+    await expect(head.getByRole('menuitem')).toHaveCount(0);
+    await head.getByRole('button', { name: 'Worker details and actions' }).click();
     await expect(head.locator('button.suggest.danger')).toHaveAccessibleName('Clear and stop');
     await expect(head.locator('.wsep')).toBeVisible();
     for (const name of ['Clear conversation', 'Restart worker', 'Stop worker']) await expect(head.getByRole('button', { name, exact: true })).toBeVisible();
@@ -2084,7 +2090,10 @@ test.describe('signed in', () => {
     await expect(head.getByRole('button', { name: 'Restart worker' })).toHaveCount(0);
     await expect(head.locator('.wsep')).toBeHidden();
     await expect(head.locator('button.suggest')).toBeVisible();
-    await expect(head.getByRole('button', { name: 'Worker actions' })).toBeVisible();
+    await head.getByRole('button', { name: 'Worker details and actions' }).click();
+    await expect(head.getByRole('menuitem', { name: 'Restart worker' })).toBeVisible();
+    await expect(head.getByRole('group', { name: 'Details' })).toContainText('/c/wide');
+    await head.getByRole('button', { name: 'Worker details and actions' }).click();
     await page.setViewportSize({ width: 1024, height: page.viewportSize()!.height });
     await page.request.delete(`${FIRESTORE}/sessions/wa`, { headers: admin });
   });

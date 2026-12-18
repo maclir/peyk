@@ -248,11 +248,12 @@ code { font-family: var(--mono); font-size: 0.88em; background: var(--paper); pa
 .wacts .wsep { width: 1px; height: 22px; margin: 0 6px; background: var(--line-strong); }
 .wacts button.suggest { background: var(--accent-soft); color: var(--accent); }
 .wacts button.suggest.danger { background: var(--bad-soft); color: var(--bad); }
-.wacts .wmenu { display: none; }
+.dhead .wacts .pop .fold { display: none; }
 @container (max-width: 560px) {
   /* Outranks button.busy's display, so a pending command still folds into the menu. */
   .dhead .wacts .roomy { display: none; }
-  .wacts .wmenu { display: block; }
+  .dhead .wacts .pop button.fold { display: flex; }
+  .dhead .wacts .pop hr.fold { display: block; }
 }
 .wmenu { position: relative; flex: none; }
 .wmenu .pop { position: absolute; right: 0; top: 44px; z-index: 5; min-width: 190px; display: flex; flex-direction: column; padding: 4px; background: var(--card); border: 1px solid var(--line-strong); border-radius: 12px; box-shadow: 0 8px 24px rgb(0 0 0 / 0.18); }
@@ -362,8 +363,8 @@ button.tool.inboxbtn { width: auto; min-width: 40px; padding: 0 8px; gap: 4px; }
 .reply th.center, .reply td.center { text-align: center; }
 .reply th.right, .reply td.right { text-align: right; }
 .reply.sent th, .reply.sent td { border-color: rgba(255, 255, 255, 0.3); }
-.facts summary { cursor: pointer; font-size: 0.85rem; color: var(--muted); }
-.facts dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; font: 0.8rem var(--mono); margin: 10px 0 0; }
+.facts { box-sizing: border-box; width: min(340px, calc(100vw - 24px)); padding: 8px 10px; }
+.facts dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; font: 0.8rem var(--mono); margin: 0; }
 .facts dt { color: var(--muted); }
 .facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 
@@ -643,7 +644,6 @@ html.wide #side { width: clamp(360px, 28vw, 640px); padding: 4px 4px 24px; displ
 html.wide #side > * { flex: none; }
 html.wide #side .group { margin: 10px 2px 0; }
 html.wide #side .panehead { display: flex; align-items: center; margin: 6px 2px -6px; }
-html.wide #side .facts { margin: 0; }
 html.wide #app { flex: 1 1 auto; min-width: 0; overflow-x: hidden; padding: 0 4px 12px; margin-bottom: 0; }
 html.wide #app .composer { margin-inline: 0; }
 /* The shown worker's head sticks to the top of its scrolling column and the
