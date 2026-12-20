@@ -535,6 +535,7 @@ export const LENSES = [
   ["reuse", "Reuse"], ["experience", "One experience"], ["architecture", "Architecture"], ["security", "Security"],
   ["features", "Features"], ["simplify", "Simplify"], ["tests", "Tests"],
   ["performance", "Performance & cost"], ["accessibility", "Accessibility"], ["ui", "UI polish"], ["show", "Show, don't tell"],
+  ["growth", "Growth & marketing"],
 ];
 export const IDEA_LIMITS = [3, 5, 10];
 export const DEFAULT_IDEATE = { lenses: [], max: 5 };

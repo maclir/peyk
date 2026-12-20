@@ -69,7 +69,7 @@ service cloud.firestore {
     }
 
     function builtInLenses() {
-      return ['reuse', 'experience', 'architecture', 'security', 'features', 'simplify', 'tests', 'performance', 'accessibility', 'ui', 'show'];
+      return ['reuse', 'experience', 'architecture', 'security', 'features', 'simplify', 'tests', 'performance', 'accessibility', 'ui', 'show', 'growth'];
     }
 
     // An ideation task's lenses and limit, which the laptop checks again.

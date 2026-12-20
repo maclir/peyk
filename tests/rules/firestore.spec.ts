@@ -126,6 +126,7 @@ describe('tasks', () => {
     const tasks = collection(owner(), 'tasks');
     await assertSucceeds(addDoc(tasks, task({ ideate: { lenses: ['reuse', 'experience'], max: 5 } })));
     await assertSucceeds(addDoc(tasks, task({ ideate: { lenses: ['show'], max: 10 } })));
+    await assertSucceeds(addDoc(tasks, task({ ideate: { lenses: ['growth'], max: 3 } })));
     await assertFails(addDoc(tasks, task({ ideate: { lenses: [], max: 5 } })));
     await assertFails(addDoc(tasks, task({ ideate: { lenses: ['vibes'], max: 5 } })));
     await assertFails(addDoc(tasks, task({ ideate: { lenses: ['reuse'], max: 7 } })));

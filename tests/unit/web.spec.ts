@@ -608,7 +608,7 @@ describe('ideas', () => {
     expect(lensName('p:invariants', projectLenses)).toBe('Invariants');
     expect(lensName('p:retired', projectLenses, 'Old lens')).toBe('Old lens');
     expect(lensName('vibes')).toBe('vibes');
-    expect(LENSES.length).toBe(11);
+    expect(LENSES.length).toBe(12);
   });
 
   it('lists open ideas newest first, for one project or all', () => {
