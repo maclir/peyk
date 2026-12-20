@@ -292,9 +292,17 @@ func Prompt(text string, ask Ask, known []Idea, extra ...Lens) (string, error) {
 		}
 	}
 	fmt.Fprintf(&b, "\nEnd your final reply with one fenced code block tagged %s that holds a JSON array with one object per idea, and nothing after it:\n\n```%s\n", Fence, Fence)
-	b.WriteString(`[{"lens": "` + ask.Lenses[0] + `", "title": "Short line naming the improvement", "value": "1-2 short plain-language sentences on the concrete value this brings, with no file paths or code details", "why": "What is wrong, where, and why it matters", "refs": ["path/to/file.go:42"], "task": "The instruction a worker gets to make the change"}]`)
-	b.WriteString("\n```\n\nWrite title and value so someone can scan an idea in seconds and decide whether to act; keep value to 1-2 short plain-language sentences focused on concrete benefit, without file paths or code details. lens is one of: " + strings.Join(ask.Lenses, ", ") + ".")
+	b.WriteString(draftShape(ask.Lenses[0]))
+	b.WriteString("\n```\n\nlens is one of: " + strings.Join(ask.Lenses, ", ") + ".")
 	return b.String(), nil
+}
+
+// draftShape is the one idea object a run reports. The task is a direction,
+// not a plan: the run that writes it only read code, while the worker that
+// gets it can run the code and choose a better approach. The idea's why and
+// refs reach the worker alongside it as findings to verify.
+func draftShape(lens string) string {
+	return `[{"lens": "` + lens + `", "title": "Short line naming the improvement, scannable in seconds", "value": "1-2 plain sentences on the concrete benefit, no file paths or code", "why": "What is wrong, where, and why it matters", "refs": ["path/to/file.go:42"], "task": "The goal for a worker: the outcome wanted and how to tell it is done. Name real constraints, but no steps or design; the worker investigates and chooses the approach."}]`
 }
 
 // Split separates the ideas block from the rest of a reply. A reply without
@@ -404,7 +412,7 @@ func DiscussPrompt(i Idea, note string) string {
 		lens = "features"
 	}
 	fmt.Fprintf(&b, "\nRead the current codebase as needed to answer accurately. Whenever feedback changes or refines the idea, end your reply with one fenced code block tagged %s holding a JSON array with the single updated idea object, and nothing after it:\n\n```%s\n", Fence, Fence)
-	b.WriteString(`[{"lens": "` + lens + `", "title": "Short line naming the improvement", "value": "1-2 short plain-language sentences on the concrete value this brings, with no file paths or code details", "why": "What is wrong, where, and why it matters", "refs": ["path/to/file.go:42"], "task": "The instruction a worker gets to make the change"}]`)
+	b.WriteString(draftShape(lens))
 	b.WriteString("\n```\n\nIf you are only answering a question and the idea itself has not changed, omit the " + Fence + " block.")
 	return b.String()
 }

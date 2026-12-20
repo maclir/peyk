@@ -25,7 +25,8 @@ func TestPromptAsksForTheLensesAndListsKnownIdeas(t *testing.T) {
 		"- Three confirm patterns (dismissed: confirm() is fine for unpair)\n",
 		"- Pair link expiry (dismissed)\n",
 		"```peyk-ideas\n[{\"lens\": \"reuse\"",
-		"\"value\": \"1-2 short plain-language sentences",
+		"\"value\": \"1-2 plain sentences",
+		"no steps or design; the worker investigates and chooses the approach",
 		"lens is one of: reuse, experience.",
 	} {
 		if !strings.Contains(got, want) {

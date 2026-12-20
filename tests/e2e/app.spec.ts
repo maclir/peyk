@@ -1144,7 +1144,7 @@ test.describe('signed in', () => {
     await expect(formatters.locator('.iwhy')).toBeVisible();
     await expect(formatters.locator('.iwhy')).toHaveText('Why Two date formatters');
     await expect(formatters.locator('code')).toHaveText('app.js:88');
-    await expect(formatters.locator('details.iprompt .ttext')).toContainText('commit c368a11');
+    await expect(formatters.locator('details.iprompt .ttext')).toHaveText('Merge the formatters');
 
     // A live snapshot redrawing the inbox must not close an expanded idea or reopen a closed one.
     await put(page, 'laptop/version', { commit: 'deadbee', behind: 0 });
@@ -1162,8 +1162,9 @@ test.describe('signed in', () => {
     await expect(expiry.locator('.iwhy')).toBeVisible();
     await expect(expiry.locator('details.iprompt summary')).toHaveText('Task');
 
-    const wantMerged = 'Merge the formatters\n\nThis task came from an agent investigation on commit c368a11. Check the current codebase first to see if it is still valuable to do; if not, explain why instead of making changes.';
-    const wantExpiry = 'Expire the pair link\n\nThis task came from an agent investigation. Check the current codebase first to see if it is still valuable to do; if not, explain why instead of making changes.';
+    const note = (at: string) => `An agent investigation${at} proposed this, and the user chose to pursue it. Treat its findings as unverified starting points and choose your own approach. If the goal no longer holds in the current code, explain why instead of making changes.`;
+    const wantMerged = `Merge the formatters\n\nFindings:\nWhy Two date formatters\n\nRefs: app.js:88\n\n${note(' at commit c368a11')}`;
+    const wantExpiry = `Expire the pair link\n\nFindings:\nWhy Pair link expiry\n\nRefs: app.js:88\n\n${note('')}`;
 
     await formatters.getByRole('button', { name: 'Add task' }).click();
     // The added idea keeps its place, showing where it went, until the result settles.

@@ -601,15 +601,17 @@ export function ideaDiscussionSession(i, sessions) {
   return s;
 }
 
-// ideaTaskText turns a filed idea into the inbox task text sent to a worker,
-// keeping the idea's own prompt first so single-line previews stay specific.
+// ideaTaskText turns a filed idea into the inbox task text sent to a worker.
+// The goal comes first so single-line previews stay specific; the findings
+// follow as evidence, since the user approved the goal, not the agent's
+// reading of the code.
 export function ideaTaskText(i) {
-  const prompt = String(i?.prompt ?? "").trim();
   const commit = String(i?.commit ?? "").trim();
-  const note = commit
-    ? `This task came from an agent investigation on commit ${commit}. Check the current codebase first to see if it is still valuable to do; if not, explain why instead of making changes.`
-    : "This task came from an agent investigation. Check the current codebase first to see if it is still valuable to do; if not, explain why instead of making changes.";
-  return prompt ? `${prompt}\n\n${note}` : note;
+  const why = String(i?.why ?? "").trim();
+  const refs = (i?.refs ?? []).map((r) => String(r).trim()).filter(Boolean);
+  const findings = [why, refs.length ? `Refs: ${refs.join(", ")}` : ""].filter(Boolean).join("\n\n");
+  const note = `An agent investigation${commit ? ` at commit ${commit}` : ""} proposed this, and the user chose to pursue it. Treat its findings as unverified starting points and choose your own approach. If the goal no longer holds in the current code, explain why instead of making changes.`;
+  return [String(i?.prompt ?? "").trim(), findings && `Findings:\n${findings}`, note].filter(Boolean).join("\n\n");
 }
 
 // The models a worker can switch to, by the quota they draw on. Claude Code

@@ -2717,8 +2717,8 @@ async function start(cfg) {
         i.refs?.length ? h("div", { class: "irefs" }, i.refs.map((r) => h("code", {}, r))) : null,
         h("div", { class: "itask" },
           h("span", { class: "ilabel" }, "Task"),
-          h("div", { class: "ttext" }, ideaTaskText(i))))
-      : h("div", { class: "ttext" }, ideaTaskText(i)));
+          h("div", { class: "ttext" }, i.prompt)))
+      : h("div", { class: "ttext" }, i.prompt));
     const discussControl = banner ? null
       : discSession
         ? h("button", { type: "button", class: "chipbtn discuss", onclick: () => openSession(discSession.id) }, icon("context"), "Discussing")

@@ -623,12 +623,12 @@ describe('ideas', () => {
     expect(ideaCount(ideas, 'zynk')).toBe(1);
   });
 
-  it('turns an idea into task text naming its commit, provenance, and re-check', () => {
-    expect(ideaTaskText({ prompt: ' Merge the formatters ', commit: ' c368a11 ' })).toBe(
-      'Merge the formatters\n\nThis task came from an agent investigation on commit c368a11. Check the current codebase first to see if it is still valuable to do; if not, explain why instead of making changes.',
+  it('turns an idea into a goal with its findings, provenance, and re-check', () => {
+    expect(ideaTaskText({ prompt: ' Merge the formatters ', why: ' Two helpers drift. ', refs: ['app.js:88', ' '], commit: ' c368a11 ' })).toBe(
+      'Merge the formatters\n\nFindings:\nTwo helpers drift.\n\nRefs: app.js:88\n\nAn agent investigation at commit c368a11 proposed this, and the user chose to pursue it. Treat its findings as unverified starting points and choose your own approach. If the goal no longer holds in the current code, explain why instead of making changes.',
     );
     expect(ideaTaskText({ prompt: 'Expire the pair link' })).toBe(
-      'Expire the pair link\n\nThis task came from an agent investigation. Check the current codebase first to see if it is still valuable to do; if not, explain why instead of making changes.',
+      'Expire the pair link\n\nAn agent investigation proposed this, and the user chose to pursue it. Treat its findings as unverified starting points and choose your own approach. If the goal no longer holds in the current code, explain why instead of making changes.',
     );
   });
 
