@@ -1075,8 +1075,11 @@ func TestLifecycleCommandsRefreshPublishedState(t *testing.T) {
 }
 
 type fakeSignIn struct {
-	codes []string
-	err   error
+	codes   []string
+	choices []int
+	// menu is what agy asks after the code.
+	menu *session.SignInMenu
+	err  error
 	// signedIn is what Finish does to the models agy lists.
 	signedIn func()
 }
@@ -1085,12 +1088,24 @@ func (f *fakeSignIn) Start(context.Context) (string, error) {
 	return "https://accounts.google.com/o/oauth2/auth?state=s", f.err
 }
 
-func (f *fakeSignIn) Finish(_ context.Context, code string) error {
+func (f *fakeSignIn) Finish(_ context.Context, code string) (*session.SignInMenu, error) {
 	f.codes = append(f.codes, code)
+	if f.menu != nil {
+		return f.menu, nil
+	}
 	if f.err == nil && f.signedIn != nil {
 		f.signedIn()
 	}
-	return f.err
+	return nil, f.err
+}
+
+func (f *fakeSignIn) Choose(_ context.Context, choice int) (*session.SignInMenu, error) {
+	f.choices = append(f.choices, choice)
+	f.menu = nil
+	if f.signedIn != nil {
+		f.signedIn()
+	}
+	return nil, nil
 }
 
 func TestSigningInFromThePhonePublishesTheURLThenListsTheModels(t *testing.T) {
@@ -1147,5 +1162,46 @@ func TestASignInThatDoesNotTakeFailsAndDropsItsURL(t *testing.T) {
 	}
 	if got, _ := mem.Get("laptop", "models"); got.(session.Models).SignIn != "" {
 		t.Fatalf("published %+v", got)
+	}
+}
+
+func TestAMenuAgyAsksAfterTheCodeIsAnsweredFromThePhone(t *testing.T) {
+	ph := newPhone(t)
+	a, mem, _ := commandAgent(t, ph)
+	var listed []session.Model
+	a.Models = func(context.Context) ([]session.Model, error) {
+		if listed == nil {
+			return nil, errors.New("signed out")
+		}
+		return listed, nil
+	}
+	plans := &session.SignInMenu{Prompt: "Choose a plan:", Choices: []string{"Free", "Pro"}}
+	in := &fakeSignIn{menu: plans, signedIn: func() { listed = []session.Model{{ID: "gemini-4-neon-high", Name: "Gemini 4 Neon (High)"}} }}
+	a.SignIn = in
+	ctx := context.Background()
+	if err := a.execute(ctx, ph.command("c1", command.Payload{Type: command.SignIn}, a.Now())); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.execute(ctx, ph.command("c2", command.Payload{Type: command.SignIn, Text: "4/0Abc"}, a.Now())); err != nil {
+		t.Fatal(err)
+	}
+	if res := mem.Updated(store.Commands, "c2"); res["status"] != command.Done {
+		t.Fatalf("result = %v", res)
+	}
+	if got, _ := mem.Get("laptop", "models"); got.(session.Models).SignInMenu != plans || got.(session.Models).SignIn != "" {
+		t.Fatalf("published %+v", got)
+	}
+	if err := a.execute(ctx, ph.command("c3", command.Payload{Type: command.SignIn, Choice: 2}, a.Now())); err != nil {
+		t.Fatal(err)
+	}
+	if res := mem.Updated(store.Commands, "c3"); res["status"] != command.Done {
+		t.Fatalf("result = %v", res)
+	}
+	got, _ := mem.Get("laptop", "models")
+	if m := got.(session.Models); m.SignInMenu != nil || len(m.Antigravity) != 1 {
+		t.Fatalf("published %+v after the choice", got)
+	}
+	if len(in.choices) != 1 || in.choices[0] != 2 {
+		t.Fatalf("choices = %v", in.choices)
 	}
 }

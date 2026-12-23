@@ -698,8 +698,16 @@ test.describe('signed in', () => {
     const finish = (await list(page, 'commands')).filter((c) => c.fields.type.stringValue === 'signin')
       .find((c) => JSON.parse(c.fields.payload.stringValue).text)!;
     expect(JSON.parse(finish.fields.payload.stringValue).text).toBe('4/0Abc');
-    await put(page, 'laptop/models', { antigravity: [{ id: 'gemini-4-neon-high', name: 'Gemini 4 Neon (High)' }] });
+    await put(page, 'laptop/models', { antigravity: [], sign_in_menu: { prompt: 'Choose a plan:', choices: ['Free', 'Google AI Pro'], selected: 0 } });
     await put(page, `commands/${finish.name.split('/').pop()}`, { ...plain(finish.fields), status: 'done' });
+    await expect(box.locator('.modenote')).toHaveText('Choose a plan:');
+    await box.getByRole('button', { name: 'Google AI Pro' }).click();
+    await expect.poll(async () => (await list(page, 'commands')).filter((c) => c.fields.type.stringValue === 'signin').length).toBe(3);
+    const pick = (await list(page, 'commands')).filter((c) => c.fields.type.stringValue === 'signin')
+      .find((c) => JSON.parse(c.fields.payload.stringValue).choice)!;
+    expect(JSON.parse(pick.fields.payload.stringValue).choice).toBe(2);
+    await put(page, 'laptop/models', { antigravity: [{ id: 'gemini-4-neon-high', name: 'Gemini 4 Neon (High)' }] });
+    await put(page, `commands/${pick.name.split('/').pop()}`, { ...plain(pick.fields), status: 'done' });
     await expect(box).toBeHidden();
     await expect(page.getByRole('button', { name: /^Gemini 4 Neon in Antigravity/ })).toBeVisible();
     await page.keyboard.press('Escape');

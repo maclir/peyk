@@ -480,4 +480,15 @@ type Models struct {
 	// SignIn is the Google URL of an Antigravity sign-in waiting on the
 	// laptop for its authorization code.
 	SignIn string `firestore:"sign_in,omitempty" json:"sign_in,omitempty"`
+	// SignInMenu is a question agy asks after the code, such as which
+	// plan to use, waiting for the phone's choice.
+	SignInMenu *SignInMenu `firestore:"sign_in_menu,omitempty" json:"sign_in_menu,omitempty"`
+}
+
+// SignInMenu is one of agy's menus: its words, numbered choices, and the
+// one selected, counted from 0.
+type SignInMenu struct {
+	Prompt   string   `firestore:"prompt" json:"prompt"`
+	Choices  []string `firestore:"choices" json:"choices"`
+	Selected int      `firestore:"selected" json:"selected"`
 }

@@ -53,8 +53,9 @@ const (
 	// tool does, such as "opus".
 	Model = "model"
 	// SignIn signs the Antigravity CLI in: without Text it starts the
-	// sign-in and publishes Google's URL; with Text it finishes it with the
-	// authorization code Google showed.
+	// sign-in and publishes Google's URL; with Text it gives it the
+	// authorization code Google showed; with Choice it answers the menu agy
+	// asks next.
 	SignIn = "signin"
 )
 
@@ -118,6 +119,8 @@ type Payload struct {
 	// Images are a dispatch's or reply's attachments, each named by the SHA-256 of its
 	// bytes, so the signature covers the images as well as the text.
 	Images []string `json:"images,omitempty"`
+	// Choice answers a sign-in menu, counted from 1.
+	Choice int `json:"choice,omitempty"`
 	// Projects are the projects a hide or show applies to.
 	Projects []string `json:"projects,omitempty"`
 	// Conversation and After name the transcript and its latest message a

@@ -201,9 +201,10 @@ type Agent struct {
 	models map[string]bool
 	// SignIn, when set, signs Antigravity in from the phone; a sign-in
 	// lists the models again.
-	SignIn    SignIn
-	agModels  []session.Model
-	signInURL string
+	SignIn     SignIn
+	agModels   []session.Model
+	signInURL  string
+	signInMenu *session.SignInMenu
 
 	// clears follows sessions cleared from the phone until aoe reports
 	// their new conversation, keyed by session id.
@@ -1121,7 +1122,7 @@ func (a *Agent) PublishModels(ctx context.Context) error {
 }
 
 func (a *Agent) putModels(ctx context.Context) error {
-	return a.Store.Put(ctx, "laptop", "models", session.Models{Antigravity: a.agModels, SignIn: a.signInURL})
+	return a.Store.Put(ctx, "laptop", "models", session.Models{Antigravity: a.agModels, SignIn: a.signInURL, SignInMenu: a.signInMenu})
 }
 
 // PublishActions writes laptop/actions when the Actions usage changed. A

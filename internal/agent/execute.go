@@ -46,8 +46,11 @@ type Actions interface {
 type SignIn interface {
 	// Start opens the sign-in and returns the Google URL to consent at.
 	Start(ctx context.Context) (string, error)
-	// Finish gives the waiting sign-in the authorization code Google showed.
-	Finish(ctx context.Context, code string) error
+	// Finish gives the waiting sign-in the authorization code Google
+	// showed, and Choose answers a menu agy asks next, counted from 1. Each
+	// returns the menu agy asks next, or nil once the sign-in is over.
+	Finish(ctx context.Context, code string) (*session.SignInMenu, error)
+	Choose(ctx context.Context, choice int) (*session.SignInMenu, error)
 }
 
 // Commands is what the agent needs to accept commands. Without it the agent
@@ -382,7 +385,7 @@ func (a *Agent) run(ctx context.Context, in store.Incoming) error {
 		}
 		return a.switchModel(ctx, act, s, p.Text, p.Clear)
 	case command.SignIn:
-		return a.signIn(ctx, p.Text)
+		return a.signIn(ctx, p.Text, p.Choice)
 	case command.CheckUpdate, command.Update:
 		if a.Checkout == nil {
 			return errors.New("this agent cannot update itself")
@@ -626,29 +629,33 @@ func catchUp(from session.Snapshot) string {
 		"\n\nIt is a JSON Lines transcript and can be large; read it in parts. Then reply with a few lines on where things stand and what was asked last, and wait for the next request. Do not change files until asked."
 }
 
-// signIn starts an Antigravity sign-in when code is empty and publishes its
-// URL, or finishes the waiting one with code and lists the models again.
-func (a *Agent) signIn(ctx context.Context, code string) error {
+// signIn starts an Antigravity sign-in and publishes its URL, or gives the
+// waiting one the code or a menu choice, publishing the menu agy asks next,
+// and once agy asks nothing more lists the models again.
+func (a *Agent) signIn(ctx context.Context, code string, choice int) error {
 	if a.SignIn == nil || a.Models == nil {
 		return errors.New("this agent cannot sign Antigravity in")
 	}
-	if code == "" {
-		start, cancel := context.WithTimeout(ctx, signInWait)
-		defer cancel()
-		url, err := a.SignIn.Start(start)
+	step, cancel := context.WithTimeout(ctx, signInWait)
+	defer cancel()
+	if code == "" && choice == 0 {
+		url, err := a.SignIn.Start(step)
 		if err != nil {
 			return err
 		}
-		a.signInURL = url
+		a.signInURL, a.signInMenu = url, nil
 		return a.putModels(ctx)
 	}
-	finish, cancel := context.WithTimeout(ctx, signInWait)
-	defer cancel()
-	err := a.SignIn.Finish(finish, code)
-	// Finish closes the sign-in screen whether or not the code took, so its
-	// URL is no use either way.
-	a.signInURL = ""
-	if err != nil {
+	var menu *session.SignInMenu
+	var err error
+	if choice != 0 {
+		menu, err = a.SignIn.Choose(step, choice)
+	} else {
+		menu, err = a.SignIn.Finish(step, code)
+	}
+	// The URL is spent once a code was typed, whether or not it took.
+	a.signInURL, a.signInMenu = "", menu
+	if err != nil || menu != nil {
 		if perr := a.putModels(ctx); perr != nil {
 			return perr
 		}
@@ -663,6 +670,6 @@ func (a *Agent) signIn(ctx context.Context, code string) error {
 	return nil
 }
 
-// signInWait bounds how long agy may take to show or leave its sign-in
-// screen, which holds up every queued command meanwhile.
-const signInWait = 30 * time.Second
+// signInWait bounds how long agy may take to show, leave, or follow its
+// sign-in screens, which holds up every queued command meanwhile.
+const signInWait = 45 * time.Second

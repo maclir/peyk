@@ -2612,8 +2612,9 @@ async function start(cfg) {
   // sign-in on the laptop: the phone opens Google's URL, and the page Google
   // ends on shows a code to paste back here for the laptop to type into agy.
   function antigravitySignIn() {
-    const url = state.models.sign_in;
+    const { sign_in: url, sign_in_menu: menu } = state.models;
     const key = "signin";
+    const choose = (i) => sendCommand("signin", { choice: i + 1 }, "Sign in to Antigravity", key, undefined, null, { done: null });
     const start = () => sendCommand("signin", {}, "Sign in to Antigravity", key, undefined, null, { done: null });
     const finish = (e) => {
       e.preventDefault();
@@ -2623,7 +2624,12 @@ async function start(cfg) {
     };
     return h("div", { class: "mpool", role: "group", "aria-label": "Antigravity sign-in" },
       h("div", { class: "mhead" }, h("span", { class: "grow mtitle" }, logo("ag"), "Antigravity")),
-      url ? [
+      menu ? [
+        h("p", { class: "modenote" }, menu.prompt || "Antigravity asks:"),
+        ...menu.choices.map((c, i) => busyButton(key, { type: "button", class: "mrow ag signchoice", onclick: () => choose(i) },
+          h("span", { class: "mdot", "aria-hidden": "true" }), h("span", { class: "mname" }, c))),
+        h("button", { type: "button", class: "mmore", onclick: start }, "Start over"),
+      ] : url ? [
         h("ol", { class: "modenote signsteps" },
           h("li", {}, h("a", { href: url, target: "_blank", rel: "noopener noreferrer" }, "Open Google sign-in"), " and allow access."),
           h("li", {}, "Copy the code Google shows and paste it here.")),
