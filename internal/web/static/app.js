@@ -2605,7 +2605,37 @@ async function start(cfg) {
       h("section", { class: "sheet msheet", role: "dialog", "aria-modal": "true", "aria-label": `Model for ${s.title}`, onkeydown: (e) => e.key === "Escape" && close() },
         sheetTop(h("div", { class: "sheethead" }, h("h2", {}, "Model", chip(st))), close),
         modeBar,
-        h("div", { class: "sheetbody" }, body)));
+        h("div", { class: "sheetbody" }, body, state.models && !state.models.antigravity?.length ? antigravitySignIn() : null)));
+  }
+
+  // A signed-out Antigravity lists no models. Signing in runs agy's own
+  // sign-in on the laptop: the phone opens Google's URL, and the page Google
+  // ends on shows a code to paste back here for the laptop to type into agy.
+  function antigravitySignIn() {
+    const url = state.models.sign_in;
+    const key = "signin";
+    const start = () => sendCommand("signin", {}, "Sign in to Antigravity", key, undefined, null, { done: null });
+    const finish = (e) => {
+      e.preventDefault();
+      const code = e.currentTarget.elements.code.value.trim();
+      if (!code) return;
+      sendCommand("signin", { text: code }, "Sign in to Antigravity", key, undefined, null, { done: "Signed in" });
+    };
+    return h("div", { class: "mpool", role: "group", "aria-label": "Antigravity sign-in" },
+      h("div", { class: "mhead" }, h("span", { class: "grow mtitle" }, logo("ag"), "Antigravity")),
+      url ? [
+        h("ol", { class: "modenote signsteps" },
+          h("li", {}, h("a", { href: url, target: "_blank", rel: "noopener noreferrer" }, "Open Google sign-in"), " and allow access."),
+          h("li", {}, "Copy the code Google shows and paste it here.")),
+        h("form", { class: "signcode", onsubmit: finish },
+          h("input", { type: "text", id: "signin-code", name: "code", autocomplete: "off", autocapitalize: "off", spellcheck: "false", "aria-label": "Authorization code", placeholder: "Authorization code" }),
+          busyButton(key, { type: "submit", class: "signbtn" }, "Sign in")),
+        h("button", { type: "button", class: "mmore", onclick: start }, "Start over"),
+      ] : [
+        h("p", { class: "modenote" }, "Signed out on the laptop, so its models are not listed."),
+        busyButton(key, { type: "button", class: "signbtn", onclick: start }, "Sign in to Antigravity"),
+      ],
+      outcomeLine(key));
   }
 
   // The suggested action leads, tinted. With room, the rest follow as icons;

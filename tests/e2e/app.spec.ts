@@ -676,6 +676,37 @@ test.describe('signed in', () => {
     await page.request.delete(`${FIRESTORE}/laptop/models`, { headers: admin });
   });
 
+  test('a signed-out Antigravity is signed in from the model sheet with the code Google shows, signed', async () => {
+    await put(page, 'sessions/m', { id: 'm', title: 'mdl', path: '/c/mdl', aoe_status: 'idle', state: 'idle', updated_at: new Date(),
+      model: 'claude-opus-5-5', cleared: true });
+    await put(page, 'laptop/models', { antigravity: [] });
+    await page.goto('/app/#s-m');
+    await passkeyOn(page);
+    await page.getByRole('button', { name: 'Model: Opus 5.5. Change model' }).click();
+    const box = page.getByRole('dialog', { name: 'Model for mdl' }).getByRole('group', { name: 'Antigravity sign-in' });
+    await box.getByRole('button', { name: 'Sign in to Antigravity' }).click();
+    await expect.poll(async () => (await list(page, 'commands')).some((c) => c.fields.type.stringValue === 'signin')).toBe(true);
+    const start = (await list(page, 'commands')).find((c) => c.fields.type.stringValue === 'signin')!;
+    expect(JSON.parse(start.fields.payload.stringValue).text).toBeUndefined();
+    expect(start.fields.grant).toBeDefined();
+    await put(page, 'laptop/models', { antigravity: [], sign_in: 'https://accounts.google.com/o/oauth2/auth?state=s' });
+    await put(page, `commands/${start.name.split('/').pop()}`, { ...plain(start.fields), status: 'done' });
+    await expect(box.getByRole('link', { name: 'Open Google sign-in' })).toHaveAttribute('href', 'https://accounts.google.com/o/oauth2/auth?state=s');
+    await box.getByRole('textbox', { name: 'Authorization code' }).fill(' 4/0Abc ');
+    await box.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await expect.poll(async () => (await list(page, 'commands')).filter((c) => c.fields.type.stringValue === 'signin').length).toBe(2);
+    const finish = (await list(page, 'commands')).filter((c) => c.fields.type.stringValue === 'signin')
+      .find((c) => JSON.parse(c.fields.payload.stringValue).text)!;
+    expect(JSON.parse(finish.fields.payload.stringValue).text).toBe('4/0Abc');
+    await put(page, 'laptop/models', { antigravity: [{ id: 'gemini-4-neon-high', name: 'Gemini 4 Neon (High)' }] });
+    await put(page, `commands/${finish.name.split('/').pop()}`, { ...plain(finish.fields), status: 'done' });
+    await expect(box).toBeHidden();
+    await expect(page.getByRole('button', { name: /^Gemini 4 Neon in Antigravity/ })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await page.request.delete(`${FIRESTORE}/sessions/m`, { headers: admin });
+    await page.request.delete(`${FIRESTORE}/laptop/models`, { headers: admin });
+  });
+
   test('checking for updates and updating run from the status popover, and Update is signed', async () => {
     await page.goto('/');
     await page.locator('#usage').click();

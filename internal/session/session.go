@@ -477,4 +477,7 @@ type Model struct {
 // on the account's plan, so they are listed.
 type Models struct {
 	Antigravity []Model `firestore:"antigravity" json:"antigravity"`
+	// SignIn is the Google URL of an Antigravity sign-in waiting on the
+	// laptop for its authorization code.
+	SignIn string `firestore:"sign_in,omitempty" json:"sign_in,omitempty"`
 }

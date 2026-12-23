@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/maclir/peyk/internal/command"
 	"github.com/maclir/peyk/internal/idea"
@@ -39,6 +40,14 @@ type Actions interface {
 	// Answer closes a session's open dialog for question and sends text as
 	// the answer.
 	Answer(ctx context.Context, session string, t session.Transcript, question, text string) error
+}
+
+// SignIn drives the Antigravity CLI's interactive sign-in.
+type SignIn interface {
+	// Start opens the sign-in and returns the Google URL to consent at.
+	Start(ctx context.Context) (string, error)
+	// Finish gives the waiting sign-in the authorization code Google showed.
+	Finish(ctx context.Context, code string) error
 }
 
 // Commands is what the agent needs to accept commands. Without it the agent
@@ -372,6 +381,8 @@ func (a *Agent) run(ctx context.Context, in store.Incoming) error {
 			return err
 		}
 		return a.switchModel(ctx, act, s, p.Text, p.Clear)
+	case command.SignIn:
+		return a.signIn(ctx, p.Text)
 	case command.CheckUpdate, command.Update:
 		if a.Checkout == nil {
 			return errors.New("this agent cannot update itself")
@@ -614,3 +625,44 @@ func catchUp(from session.Snapshot) string {
 	return "This project's worker just moved here from " + tool + ". Before anything else, read that conversation, newest first, as far back as you need to know where the work stands: " + log +
 		"\n\nIt is a JSON Lines transcript and can be large; read it in parts. Then reply with a few lines on where things stand and what was asked last, and wait for the next request. Do not change files until asked."
 }
+
+// signIn starts an Antigravity sign-in when code is empty and publishes its
+// URL, or finishes the waiting one with code and lists the models again.
+func (a *Agent) signIn(ctx context.Context, code string) error {
+	if a.SignIn == nil || a.Models == nil {
+		return errors.New("this agent cannot sign Antigravity in")
+	}
+	if code == "" {
+		start, cancel := context.WithTimeout(ctx, signInWait)
+		defer cancel()
+		url, err := a.SignIn.Start(start)
+		if err != nil {
+			return err
+		}
+		a.signInURL = url
+		return a.putModels(ctx)
+	}
+	finish, cancel := context.WithTimeout(ctx, signInWait)
+	defer cancel()
+	err := a.SignIn.Finish(finish, code)
+	// Finish closes the sign-in screen whether or not the code took, so its
+	// URL is no use either way.
+	a.signInURL = ""
+	if err != nil {
+		if perr := a.putModels(ctx); perr != nil {
+			return perr
+		}
+		return err
+	}
+	if err := a.PublishModels(ctx); err != nil {
+		return err
+	}
+	if len(a.agModels) == 0 {
+		return errors.New("still signed out of Antigravity; start the sign-in again")
+	}
+	return nil
+}
+
+// signInWait bounds how long agy may take to show or leave its sign-in
+// screen, which holds up every queued command meanwhile.
+const signInWait = 30 * time.Second

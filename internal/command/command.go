@@ -52,6 +52,10 @@ const (
 	// Model switches a session's model; Text names it as the session's
 	// tool does, such as "opus".
 	Model = "model"
+	// SignIn signs the Antigravity CLI in: without Text it starts the
+	// sign-in and publishes Google's URL; with Text it finishes it with the
+	// authorization code Google showed.
+	SignIn = "signin"
 )
 
 const (

@@ -199,6 +199,11 @@ type Agent struct {
 	// start: the list changes only with the account's plan or the CLI.
 	Models func(context.Context) ([]session.Model, error)
 	models map[string]bool
+	// SignIn, when set, signs Antigravity in from the phone; a sign-in
+	// lists the models again.
+	SignIn    SignIn
+	agModels  []session.Model
+	signInURL string
 
 	// clears follows sessions cleared from the phone until aoe reports
 	// their new conversation, keyed by session id.
@@ -1111,7 +1116,12 @@ func (a *Agent) PublishModels(ctx context.Context) error {
 	if models == nil {
 		models = []session.Model{}
 	}
-	return a.Store.Put(ctx, "laptop", "models", session.Models{Antigravity: models})
+	a.agModels = models
+	return a.putModels(ctx)
+}
+
+func (a *Agent) putModels(ctx context.Context) error {
+	return a.Store.Put(ctx, "laptop", "models", session.Models{Antigravity: a.agModels, SignIn: a.signInURL})
 }
 
 // PublishActions writes laptop/actions when the Actions usage changed. A

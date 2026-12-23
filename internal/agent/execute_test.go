@@ -1073,3 +1073,79 @@ func TestLifecycleCommandsRefreshPublishedState(t *testing.T) {
 		t.Fatalf("after resume from stopped: state=%s aoe_status=%q conv=%q", s.State, s.AoeStatus, s.Transcript.ID)
 	}
 }
+
+type fakeSignIn struct {
+	codes []string
+	err   error
+	// signedIn is what Finish does to the models agy lists.
+	signedIn func()
+}
+
+func (f *fakeSignIn) Start(context.Context) (string, error) {
+	return "https://accounts.google.com/o/oauth2/auth?state=s", f.err
+}
+
+func (f *fakeSignIn) Finish(_ context.Context, code string) error {
+	f.codes = append(f.codes, code)
+	if f.err == nil && f.signedIn != nil {
+		f.signedIn()
+	}
+	return f.err
+}
+
+func TestSigningInFromThePhonePublishesTheURLThenListsTheModels(t *testing.T) {
+	ph := newPhone(t)
+	a, mem, _ := commandAgent(t, ph)
+	var listed []session.Model
+	a.Models = func(context.Context) ([]session.Model, error) {
+		if listed == nil {
+			return nil, errors.New("signed out")
+		}
+		return listed, nil
+	}
+	in := &fakeSignIn{signedIn: func() { listed = []session.Model{{ID: "gemini-4-neon-high", Name: "Gemini 4 Neon (High)"}} }}
+	a.SignIn = in
+	ctx := context.Background()
+	if err := a.PublishModels(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.execute(ctx, ph.command("c1", command.Payload{Type: command.SignIn}, a.Now())); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := mem.Get("laptop", "models"); got.(session.Models).SignIn != "https://accounts.google.com/o/oauth2/auth?state=s" {
+		t.Fatalf("published %+v", got)
+	}
+	if err := a.execute(ctx, ph.command("c2", command.Payload{Type: command.SignIn, Text: "4/0Abc"}, a.Now())); err != nil {
+		t.Fatal(err)
+	}
+	if res := mem.Updated(store.Commands, "c2"); res["status"] != command.Done {
+		t.Fatalf("result = %v", res)
+	}
+	got, _ := mem.Get("laptop", "models")
+	if m := got.(session.Models); m.SignIn != "" || len(m.Antigravity) != 1 || !a.models["gemini-4-neon-high"] {
+		t.Fatalf("published %+v after signing in", got)
+	}
+	if len(in.codes) != 1 || in.codes[0] != "4/0Abc" {
+		t.Fatalf("codes = %q", in.codes)
+	}
+}
+
+func TestASignInThatDoesNotTakeFailsAndDropsItsURL(t *testing.T) {
+	ph := newPhone(t)
+	a, mem, _ := commandAgent(t, ph)
+	a.Models = func(context.Context) ([]session.Model, error) { return nil, errors.New("signed out") }
+	a.SignIn = &fakeSignIn{}
+	ctx := context.Background()
+	if err := a.execute(ctx, ph.command("c1", command.Payload{Type: command.SignIn}, a.Now())); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.execute(ctx, ph.command("c2", command.Payload{Type: command.SignIn, Text: "4/0Abc"}, a.Now())); err != nil {
+		t.Fatal(err)
+	}
+	if res := mem.Updated(store.Commands, "c2"); res["status"] != command.Failed || !strings.Contains(res["error"].(string), "still signed out") {
+		t.Fatalf("result = %v", res)
+	}
+	if got, _ := mem.Get("laptop", "models"); got.(session.Models).SignIn != "" {
+		t.Fatalf("published %+v", got)
+	}
+}
