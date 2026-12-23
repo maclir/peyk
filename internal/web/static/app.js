@@ -225,7 +225,7 @@ async function start(cfg) {
     // A composer's ideation ask by its key, and the last one made, which the next starts from.
     ideates: new Map(), lastIdeate: DEFAULT_IDEATE,
     // The idea whose dismissal note or discussion prompt is being written.
-    dismissing: null, discussing: null, modelFor: null, modelFresh: null, modelAsked: new Map(), modelMore: new Set(), moving: new Map(), models: null, laptop: null, usage: null, actions: null, version: null, user: null, picked: null, busy: new Set(), share: null,
+    dismissing: null, discussing: null, modelFor: null, modelFresh: null, signInTyping: false, modelAsked: new Map(), modelMore: new Set(), moving: new Map(), models: null, laptop: null, usage: null, actions: null, version: null, user: null, picked: null, busy: new Set(), share: null,
     // The last word on a command, by its busy key, shown beside the control that sent it: { text, busy, tone }.
     outcomes: new Map(), added: null, settledIdeas: new Map(), loaded: new Set(), push: "unknown", editing: null, sends: new Map(), drafts: new Map(), protos: new Map(), images: new Map(),
     filter: "ready", only: null, lastPicked: null, showDone: false, sideDone: false, menu: null, picking: false, pickFor: null, pickQuery: "",
@@ -2615,30 +2615,45 @@ async function start(cfg) {
     const { sign_in: url, sign_in_menu: menu } = state.models;
     const key = "signin";
     const choose = (i) => sendCommand("signin", { choice: i + 1 }, "Sign in to Antigravity", key, undefined, null, { done: null });
-    const start = () => sendCommand("signin", {}, "Sign in to Antigravity", key, undefined, null, { done: null });
-    const finish = (e) => {
-      e.preventDefault();
-      const code = e.currentTarget.elements.code.value.trim();
-      if (!code) return;
+    const start = () => { state.signInTyping = false; sendCommand("signin", {}, "Sign in to Antigravity", key, undefined, null, { done: null }); };
+    const send = (code) => {
+      // The same shape the laptop accepts, so a stray clipboard is caught here.
+      if (!/^[A-Za-z0-9/_.~-]{10,512}$/.test(code)) {
+        state.signInTyping = true;
+        return setOutcome(key, "That isn't a Google sign-in code. On Google's page, tap Copy to clipboard, then try again — or paste the code below.", false, "warn");
+      }
       sendCommand("signin", { text: code }, "Sign in to Antigravity", key, undefined, null, { done: "Signed in" });
+    };
+    // Reading the clipboard needs the browser's permission; without it the
+    // code is pasted by hand.
+    const paste = async () => {
+      let code = "";
+      try { code = await navigator.clipboard.readText(); } catch { /* falls back to the field */ }
+      send(code.trim());
+    };
+    const typed = (e) => {
+      e.preventDefault();
+      send(e.currentTarget.elements.code.value.trim());
     };
     return h("div", { class: "mpool", role: "group", "aria-label": "Antigravity sign-in" },
       h("div", { class: "mhead" }, h("span", { class: "grow mtitle" }, logo("ag"), "Antigravity")),
       menu ? [
-        h("p", { class: "modenote" }, menu.prompt || "Antigravity asks:"),
+        h("p", { class: "modenote" }, menu.prompt || "One more step on the laptop:"),
         ...menu.choices.map((c, i) => busyButton(key, { type: "button", class: "mrow ag signchoice", onclick: () => choose(i) },
           h("span", { class: "mdot", "aria-hidden": "true" }), h("span", { class: "mname" }, c))),
         h("button", { type: "button", class: "mmore", onclick: start }, "Start over"),
       ] : url ? [
         h("ol", { class: "modenote signsteps" },
-          h("li", {}, h("a", { href: url, target: "_blank", rel: "noopener noreferrer" }, "Open Google sign-in"), " and allow access."),
-          h("li", {}, "Copy the code Google shows and paste it here.")),
-        h("form", { class: "signcode", onsubmit: finish },
-          h("input", { type: "text", id: "signin-code", name: "code", autocomplete: "off", autocapitalize: "off", spellcheck: "false", "aria-label": "Authorization code", placeholder: "Authorization code" }),
-          busyButton(key, { type: "submit", class: "signbtn" }, "Sign in")),
-        h("button", { type: "button", class: "mmore", onclick: start }, "Start over"),
+          h("li", {}, h("a", { href: url, target: "_blank", rel: "noopener noreferrer" }, "Open Google sign-in"), ", pick your account, and allow access."),
+          h("li", {}, "Google then shows a code. Tap ", h("b", {}, "Copy to clipboard"), "."),
+          h("li", {}, "Come back here and tap ", h("b", {}, "Paste & sign in"), ".")),
+        busyButton(key, { type: "button", class: "signbtn", onclick: paste }, "Paste & sign in"),
+        state.signInTyping ? h("form", { class: "signcode", onsubmit: typed },
+          h("input", { type: "text", id: "signin-code", name: "code", autocomplete: "off", autocapitalize: "off", spellcheck: "false", "aria-label": "Sign-in code", placeholder: "Paste the code here" }),
+          busyButton(key, { type: "submit", class: "signbtn" }, "Sign in")) : null,
+        h("button", { type: "button", class: "mmore", onclick: start }, "Start over with a new link"),
       ] : [
-        h("p", { class: "modenote" }, "Signed out on the laptop, so its models are not listed."),
+        h("p", { class: "modenote" }, "Antigravity is signed out on the laptop, so its models aren't listed here."),
         busyButton(key, { type: "button", class: "signbtn", onclick: start }, "Sign in to Antigravity"),
       ],
       outcomeLine(key));

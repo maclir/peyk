@@ -692,12 +692,17 @@ test.describe('signed in', () => {
     await put(page, 'laptop/models', { antigravity: [], sign_in: 'https://accounts.google.com/o/oauth2/auth?state=s' });
     await put(page, `commands/${start.name.split('/').pop()}`, { ...plain(start.fields), status: 'done' });
     await expect(box.getByRole('link', { name: 'Open Google sign-in' })).toHaveAttribute('href', 'https://accounts.google.com/o/oauth2/auth?state=s');
-    await box.getByRole('textbox', { name: 'Authorization code' }).fill(' 4/0Abc ');
-    await box.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+    await page.evaluate(() => navigator.clipboard.writeText('https://antigravity.google/oauth-callback'));
+    await box.getByRole('button', { name: 'Paste & sign in' }).click();
+    await expect(box.locator('.outcome')).toContainText("That isn't a Google sign-in code");
+    await expect(box.getByRole('textbox', { name: 'Sign-in code' })).toBeVisible();
+    await page.evaluate(() => navigator.clipboard.writeText(' 4/0AbcDefGhi \n'));
+    await box.getByRole('button', { name: 'Paste & sign in' }).click();
     await expect.poll(async () => (await list(page, 'commands')).filter((c) => c.fields.type.stringValue === 'signin').length).toBe(2);
     const finish = (await list(page, 'commands')).filter((c) => c.fields.type.stringValue === 'signin')
       .find((c) => JSON.parse(c.fields.payload.stringValue).text)!;
-    expect(JSON.parse(finish.fields.payload.stringValue).text).toBe('4/0Abc');
+    expect(JSON.parse(finish.fields.payload.stringValue).text).toBe('4/0AbcDefGhi');
     await put(page, 'laptop/models', { antigravity: [], sign_in_menu: { prompt: 'Choose a plan:', choices: ['Free', 'Google AI Pro'], selected: 0 } });
     await put(page, `commands/${finish.name.split('/').pop()}`, { ...plain(finish.fields), status: 'done' });
     await expect(box.locator('.modenote')).toHaveText('Choose a plan:');
