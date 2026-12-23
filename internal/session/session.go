@@ -483,6 +483,9 @@ type Models struct {
 	// SignInMenu is a question agy asks after the code, such as which
 	// plan to use, waiting for the phone's choice.
 	SignInMenu *SignInMenu `firestore:"sign_in_menu,omitempty" json:"sign_in_menu,omitempty"`
+	// Versions are the installed versions of the tools' CLIs, keyed
+	// "claude" and "antigravity"; a CLI that cannot say is left out.
+	Versions map[string]string `firestore:"versions,omitempty" json:"versions,omitempty"`
 }
 
 // SignInMenu is one of agy's menus: its words, numbered choices, and the

@@ -2589,12 +2589,19 @@ async function start(cfg) {
     h("span", { class: "mcheck", "aria-hidden": "true" }, icon("check")));
     // A pool's models past its main ones fold under More, unless the worker
     // runs one of them.
+    // Antigravity's quota pools share one CLI, so its update result shows
+    // under the first of them only.
+    const headed = new Set();
     const body = modelChoices().map((pool) => {
       const shown = pool.models.filter((m) => !m.more || m.key === current);
       const more = pool.models.filter((m) => !shown.includes(m));
       const open = state.modelMore.has(pool.id);
+      const cli = pool.tool || "claude";
+      const first = !headed.has(cli);
+      headed.add(cli);
       return h("div", { class: `mpool${sw.locked ? " locked" : ""}`, role: "group", "aria-label": pool.tool ? `${pool.app} ${pool.name}` : pool.app },
-        h("div", { class: "mhead" }, h("span", { class: "grow mtitle" }, logo(pool.kind), pool.title), quota(pool)),
+        toolHead(cli, pool.kind, pool.title, quota(pool)),
+        first ? outcomeLine(`update:${cli}`) : null,
         shown.map((m) => row(pool, m)),
         more.length ? h("button", { type: "button", class: "mmore", "aria-expanded": String(open),
           onclick: () => { if (open) state.modelMore.delete(pool.id); else state.modelMore.add(pool.id); render(); } },
@@ -2606,6 +2613,37 @@ async function start(cfg) {
         sheetTop(h("div", { class: "sheethead" }, h("h2", {}, "Model", chip(st))), close),
         modeBar,
         h("div", { class: "sheetbody" }, body, state.models && !state.models.antigravity?.length ? antigravitySignIn() : null)));
+  }
+
+  // A pool's header names its tool's CLI and installed version; a tap runs
+  // that CLI's own updater on the laptop, as the Peyk agent header checks
+  // for Peyk's.
+  const TOOL_APPS = { claude: "Claude Code", antigravity: "Antigravity" };
+  function toolHead(cli, kind, title, extra = null) {
+    const v = state.models?.versions?.[cli];
+    const app = TOOL_APPS[cli];
+    return h("div", { class: "mhead" },
+      busyButton(`update:${cli}`, { type: "button", class: "grow mtitle", title: `Update ${app}`,
+        "aria-label": `Update ${app}${v ? `, installed ${v}` : ""}`, onclick: () => updateTool(cli) },
+      logo(kind), title, v ? h("span", { class: "mver" }, v) : null),
+      extra);
+  }
+
+  // The laptop publishes the version the updater left before it marks the
+  // command done, so the version on hand then says whether anything changed.
+  function updateTool(cli) {
+    const app = TOOL_APPS[cli];
+    const key = `update:${cli}`;
+    const before = state.models?.versions?.[cli];
+    sendCommand("update", { text: cli }, `Update ${app}`, key, (text, busy, tone) => {
+      if (tone === "ok") {
+        const after = state.models?.versions?.[cli];
+        text = after && after !== before
+          ? `Updated to ${after}. Workers use it once they restart.`
+          : `Up to date${after ? ` at ${after}` : ""}.`;
+      }
+      setOutcome(key, text, busy, tone);
+    }, null, { done: "Updated" });
   }
 
   // A signed-out Antigravity lists no models. Signing in runs agy's own
@@ -2636,7 +2674,8 @@ async function start(cfg) {
       send(e.currentTarget.elements.code.value.trim());
     };
     return h("div", { class: "mpool", role: "group", "aria-label": "Antigravity sign-in" },
-      h("div", { class: "mhead" }, h("span", { class: "grow mtitle" }, logo("ag"), "Antigravity")),
+      toolHead("antigravity", "ag", "Antigravity"),
+      outcomeLine("update:antigravity"),
       menu ? [
         h("p", { class: "modenote" }, menu.prompt || "One more step on the laptop:"),
         ...menu.choices.map((c, i) => busyButton(key, { type: "button", class: "mrow ag signchoice", onclick: () => choose(i) },

@@ -1205,3 +1205,70 @@ func TestAMenuAgyAsksAfterTheCodeIsAnsweredFromThePhone(t *testing.T) {
 		t.Fatalf("choices = %v", in.choices)
 	}
 }
+
+type fakeTool struct {
+	version string
+	next    string
+	err     error
+	updates int
+}
+
+func (f *fakeTool) Version(context.Context) (string, error) { return f.version, nil }
+
+func (f *fakeTool) Update(context.Context) error {
+	f.updates++
+	if f.err == nil {
+		f.version = f.next
+	}
+	return f.err
+}
+
+func TestUpdatingAToolFromThePhonePublishesItsNewVersion(t *testing.T) {
+	ph := newPhone(t)
+	a, mem, _ := commandAgent(t, ph)
+	claude := &fakeTool{version: "2.1.357", next: "2.1.360"}
+	agy := &fakeTool{version: "1.6.3"}
+	a.Tools = map[string]Tool{"claude": claude, "antigravity": agy}
+	ctx := context.Background()
+	if err := a.PublishModels(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := mem.Get("laptop", "models"); got.(session.Models).Versions["claude"] != "2.1.357" {
+		t.Fatalf("published %+v", got)
+	}
+	if err := a.execute(ctx, ph.command("c1", command.Payload{Type: command.Update, Text: "claude"}, a.Now())); err != nil {
+		t.Fatal(err)
+	}
+	if res := mem.Updated(store.Commands, "c1"); res["status"] != command.Done {
+		t.Fatalf("result = %v", res)
+	}
+	got, _ := mem.Get("laptop", "models")
+	if v := got.(session.Models).Versions; v["claude"] != "2.1.360" || v["antigravity"] != "1.6.3" {
+		t.Fatalf("versions = %v", v)
+	}
+	if claude.updates != 1 || agy.updates != 0 || a.restart {
+		t.Fatalf("updates claude=%d agy=%d restart=%v", claude.updates, agy.updates, a.restart)
+	}
+}
+
+func TestUpdatingAToolNeedsASignatureAndAKnownTool(t *testing.T) {
+	ph := newPhone(t)
+	a, mem, _ := commandAgent(t, ph)
+	a.Tools = map[string]Tool{"antigravity": &fakeTool{version: "1.6.3", err: errors.New("offline")}}
+	ctx := context.Background()
+	if err := a.execute(ctx, ph.command("c1", command.Payload{Type: command.Update, Text: "antigravity"}, a.Now())); err != nil {
+		t.Fatal(err)
+	}
+	if res := mem.Updated(store.Commands, "c1"); res["status"] != command.Failed || !strings.Contains(res["error"].(string), "offline") {
+		t.Fatalf("result = %v", res)
+	}
+	if err := a.execute(ctx, ph.command("c2", command.Payload{Type: command.Update, Text: "codex"}, a.Now())); err != nil {
+		t.Fatal(err)
+	}
+	if res := mem.Updated(store.Commands, "c2"); res["status"] != command.Failed {
+		t.Fatalf("result = %v", res)
+	}
+	if !command.Signed(command.Update) {
+		t.Fatal("a tool update must be signed")
+	}
+}

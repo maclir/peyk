@@ -387,6 +387,9 @@ func (a *Agent) run(ctx context.Context, in store.Incoming) error {
 	case command.SignIn:
 		return a.signIn(ctx, p.Text, p.Choice)
 	case command.CheckUpdate, command.Update:
+		if p.Type == command.Update && p.Text != "" {
+			return a.updateTool(ctx, p.Text)
+		}
 		if a.Checkout == nil {
 			return errors.New("this agent cannot update itself")
 		}
@@ -627,6 +630,49 @@ func catchUp(from session.Snapshot) string {
 	}
 	return "This project's worker just moved here from " + tool + ". Before anything else, read that conversation, newest first, as far back as you need to know where the work stands: " + log +
 		"\n\nIt is a JSON Lines transcript and can be large; read it in parts. Then reply with a few lines on where things stand and what was asked last, and wait for the next request. Do not change files until asked."
+}
+
+// Tool is a coding CLI the phone can update.
+type Tool interface {
+	Version(ctx context.Context) (string, error)
+	Update(ctx context.Context) error
+}
+
+// updateTool runs a CLI's own updater and publishes the version it leaves.
+func (a *Agent) updateTool(ctx context.Context, name string) error {
+	t, ok := a.Tools[name]
+	if !ok {
+		return fmt.Errorf("this agent cannot update %q", name)
+	}
+	uctx, cancel := context.WithTimeout(ctx, toolUpdateWait)
+	defer cancel()
+	err := t.Update(uctx)
+	// A failed update may still have replaced the program.
+	a.readVersions(ctx)
+	if perr := a.putModels(ctx); perr != nil {
+		return perr
+	}
+	return err
+}
+
+// toolUpdateWait bounds a download that holds up every queued command.
+const toolUpdateWait = 5 * time.Minute
+
+// readVersions asks each tool for its version. One that cannot say is
+// logged and left off rather than stopping the agent.
+func (a *Agent) readVersions(ctx context.Context) {
+	if len(a.Tools) == 0 {
+		return
+	}
+	a.versions = map[string]string{}
+	for name, t := range a.Tools {
+		v, err := t.Version(ctx)
+		if err != nil {
+			a.Log.Printf("%s version: %v", name, err)
+			continue
+		}
+		a.versions[name] = v
+	}
 }
 
 // signIn starts an Antigravity sign-in and publishes its URL, or gives the

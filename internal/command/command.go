@@ -45,6 +45,7 @@ const (
 	// an update is waiting.
 	CheckUpdate = "check"
 	// Update fast-forwards the laptop's checkout and restarts the agent on it.
+	// With Text it instead updates that tool's CLI: "claude" or "antigravity".
 	Update = "update"
 	// Hide and Show take projects out of the phone's picker and put them back.
 	Hide = "hide"

@@ -292,7 +292,11 @@ func runAgent(ctx context.Context) error {
 		Models: func(ctx context.Context) ([]session.Model, error) {
 			return laptop.AntigravityModels(ctx, laptop.Exec, agyPath())
 		},
-		SignIn:  laptop.AntigravitySignIn{Run: laptop.Exec, Agy: agyPath(), Session: "peyk-antigravity-signin", Poll: 200 * time.Millisecond, Settle: 10 * time.Second},
+		SignIn: laptop.AntigravitySignIn{Run: laptop.Exec, Agy: agyPath(), Session: "peyk-antigravity-signin", Poll: 200 * time.Millisecond, Settle: 10 * time.Second},
+		Tools: map[string]agent.Tool{
+			"claude":      laptop.CLI{Run: laptop.Exec, Path: "claude"},
+			"antigravity": laptop.CLI{Run: laptop.Exec, Path: agyPath()},
+		},
 		History: laptop.History, HistoryRequests: history,
 		PublishRequests: pubReqs, LatestPrototype: c.Prototypes.LatestHostedID, RecordPrototype: c.Prototypes.Record,
 		Seen: seen,

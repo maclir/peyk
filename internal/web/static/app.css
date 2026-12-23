@@ -678,6 +678,10 @@ html.wide .inboxpane .tasks { display: grid; grid-template-columns: repeat(auto-
 .signcode input { flex: 1; min-width: 0; min-height: 40px; padding: 0 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--paper); color: inherit; font: inherit; font-size: 16px; }
 .signbtn { align-self: flex-start; min-height: 40px; padding: 0 14px; border: 0; border-radius: 10px; background: var(--ink); color: var(--paper); font-weight: 600; }
 .mtitle { display: flex; align-items: center; gap: 8px; }
+.mhead button.mtitle { justify-content: flex-start; min-height: 32px; margin: -4px; padding: 4px; border: 0; border-radius: 8px; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.mhead button.mtitle:hover, .mhead button.mtitle:focus-visible { background: var(--paper); outline: none; }
+.mhead button.mtitle.busy { justify-content: flex-start; gap: 8px; }
+.mver { font-weight: 400; font-variant-numeric: tabular-nums; opacity: 0.75; }
 .mmore { display: flex; align-items: center; gap: 6px; align-self: flex-start; min-height: 40px; padding: 0 12px; border: 0; background: none; color: var(--muted); font-size: 0.82rem; font-weight: 600; }
 .mmore .ico svg { width: 14px; height: 14px; }
 .mmore[aria-expanded="true"] .ico { transform: rotate(180deg); }

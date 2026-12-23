@@ -720,6 +720,35 @@ test.describe('signed in', () => {
     await page.request.delete(`${FIRESTORE}/laptop/models`, { headers: admin });
   });
 
+  test("a tap on a model pool's header updates that tool's CLI, signed, and reports the new version", async () => {
+    await put(page, 'sessions/m', { id: 'm', title: 'mdl', path: '/c/mdl', aoe_status: 'idle', state: 'idle', updated_at: new Date(),
+      model: 'claude-opus-5-5', cleared: true });
+    await put(page, 'laptop/models', { antigravity: [{ id: 'gemini-4-neon-high', name: 'Gemini 4 Neon (High)' }],
+      versions: { claude: '2.1.357', antigravity: '1.6.3' } });
+    await page.goto('/app/#s-m');
+    await passkeyOn(page);
+    await page.getByRole('button', { name: 'Model: Opus 5.5. Change model' }).click();
+    const sheet = page.getByRole('dialog', { name: 'Model for mdl' });
+    const head = sheet.getByRole('button', { name: 'Update Claude Code, installed 2.1.357' });
+    await expect(head).toContainText('2.1.357');
+    await expect(sheet.getByRole('button', { name: 'Update Antigravity, installed 1.6.3' })).toHaveCount(1);
+    await head.click();
+    await expect(sheet.getByRole('button', { name: /^Update Claude Code/ })).toHaveAttribute('aria-busy', 'true');
+    await expect.poll(async () => (await list(page, 'commands')).some((c) => c.fields.type.stringValue === 'update')).toBe(true);
+    const cmd = (await list(page, 'commands')).find((c) => c.fields.type.stringValue === 'update')!;
+    expect(JSON.parse(cmd.fields.payload.stringValue).text).toBe('claude');
+    expect(cmd.fields.grant).toBeDefined();
+    await put(page, 'laptop/models', { antigravity: [{ id: 'gemini-4-neon-high', name: 'Gemini 4 Neon (High)' }],
+      versions: { claude: '2.1.360', antigravity: '1.6.3' } });
+    await put(page, `commands/${cmd.name.split('/').pop()}`, { ...plain(cmd.fields), status: 'done' });
+    await expect(sheet.locator('.outcome')).toContainText('Updated to 2.1.360');
+    await expect(sheet.getByRole('button', { name: 'Update Claude Code, installed 2.1.360' })).not.toHaveAttribute('aria-busy', 'true');
+    await page.keyboard.press('Escape');
+    await page.request.delete(`${FIRESTORE}/commands/${cmd.name.split('/').pop()}`, { headers: admin });
+    await page.request.delete(`${FIRESTORE}/sessions/m`, { headers: admin });
+    await page.request.delete(`${FIRESTORE}/laptop/models`, { headers: admin });
+  });
+
   test('checking for updates and updating run from the status popover, and Update is signed', async () => {
     await page.goto('/');
     await page.locator('#usage').click();

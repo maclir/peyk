@@ -205,6 +205,10 @@ type Agent struct {
 	agModels   []session.Model
 	signInURL  string
 	signInMenu *session.SignInMenu
+	// Tools are the coding CLIs the phone can update, keyed by the name an
+	// update command gives: "claude" or "antigravity".
+	Tools    map[string]Tool
+	versions map[string]string
 
 	// clears follows sessions cleared from the phone until aoe reports
 	// their new conversation, keyed by session id.
@@ -1102,8 +1106,12 @@ func (a *Agent) PublishUsage(ctx context.Context) error {
 // is signed out, leaves Antigravity's models off the phone rather than
 // stopping the agent.
 func (a *Agent) PublishModels(ctx context.Context) error {
-	if a.Models == nil {
+	if a.Models == nil && len(a.Tools) == 0 {
 		return nil
+	}
+	a.readVersions(ctx)
+	if a.Models == nil {
+		return a.putModels(ctx)
 	}
 	models, err := a.Models(ctx)
 	if err != nil {
@@ -1122,7 +1130,7 @@ func (a *Agent) PublishModels(ctx context.Context) error {
 }
 
 func (a *Agent) putModels(ctx context.Context) error {
-	return a.Store.Put(ctx, "laptop", "models", session.Models{Antigravity: a.agModels, SignIn: a.signInURL, SignInMenu: a.signInMenu})
+	return a.Store.Put(ctx, "laptop", "models", session.Models{Antigravity: a.agModels, SignIn: a.signInURL, SignInMenu: a.signInMenu, Versions: a.versions})
 }
 
 // PublishActions writes laptop/actions when the Actions usage changed. A
