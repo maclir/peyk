@@ -21,24 +21,18 @@ func publishPrototype(ctx context.Context, args []string, sockPath, cwd string, 
 		return err
 	}
 	req := agent.PublishRequest{Dir: cwd, Title: title, New: isNew}
-	ext := filepath.Ext(path)
-	stem := strings.TrimSuffix(filepath.Base(path), ext)
-	if strings.EqualFold(ext, ".pdf") {
-		if err := agent.ValidatePDF(raw); err != nil {
-			return err
-		}
-		req.PDF = raw
-		if req.Title == "" {
-			req.Title = stem
-		}
-	} else {
+	name := filepath.Base(path)
+	switch ext := filepath.Ext(name); strings.ToLower(ext) {
+	case ".html", ".htm":
 		req.HTML = string(raw)
-		if err := agent.ValidatePrototypeHTML(req.HTML); err != nil {
-			return err
-		}
 		if req.Title == "" {
-			req.Title = agent.ExtractHTMLTitle(req.HTML, stem)
+			req.Title = agent.ExtractHTMLTitle(req.HTML, strings.TrimSuffix(name, ext))
 		}
+	default:
+		req.File, req.Filename = raw, name
+	}
+	if err := req.Validate(); err != nil {
+		return err
 	}
 	resp, err := agent.Publish(ctx, sockPath, req)
 	if err != nil {

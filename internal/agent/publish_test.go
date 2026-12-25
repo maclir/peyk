@@ -124,33 +124,41 @@ func TestPublishStoresHTMLAndAttachesItToTheMatchingWorker(t *testing.T) {
 		t.Fatalf("after --new session prototypes = %+v", snap.Prototypes)
 	}
 
-	// A PDF is replaced by title, and never takes over a page or another PDF.
-	publishPDF := func(title, body string) PublishResponse {
+	// A file is replaced by filename, and never takes over a page or another file.
+	publishFile := func(title, filename, body string) PublishResponse {
 		t.Helper()
-		resp, err := Publish(ctx, sock, PublishRequest{Dir: filepath.Join(dir, "gemi"), Title: title, PDF: []byte(body)})
+		resp, err := Publish(ctx, sock, PublishRequest{Dir: filepath.Join(dir, "gemi"), Title: title, Filename: filename, File: []byte(body)})
 		if err != nil {
-			t.Fatalf("Publish PDF: %v", err)
+			t.Fatalf("Publish %s: %v", filename, err)
 		}
 		return resp
 	}
-	first, other := publishPDF("CV", "%PDF-1"), publishPDF("CV product", "%PDF-2")
-	again := publishPDF("CV", "%PDF-3")
+	first, other := publishFile("CV", "cv.pdf", "one"), publishFile("CV", "cv.docx", "two")
+	again := publishFile("", "cv.pdf", "\xff three")
 	if first.ID == secondResp.ID || first.ID == other.ID || again.ID != first.ID {
-		t.Fatalf("PDF ids = %q %q %q", first.ID, other.ID, again.ID)
+		t.Fatalf("file ids = %q %q %q", first.ID, other.ID, again.ID)
 	}
 	stored, _ = mem.Get(store.Prototypes, first.ID)
-	if doc := stored.(store.Prototype); string(doc.PDF) != "%PDF-3" || doc.HTML != "" || doc.Kind != session.PrototypePDF {
-		t.Fatalf("stored PDF = %+v", doc)
+	if doc := stored.(store.Prototype); string(doc.File) != "\xff three" || doc.Filename != "cv.pdf" || doc.Title != "cv.pdf" || doc.HTML != "" || doc.Kind != session.PrototypeFile {
+		t.Fatalf("stored file = %+v", doc)
 	}
-	page, err := Publish(ctx, sock, PublishRequest{Dir: filepath.Join(dir, "gemi"), HTML: "<p>After the PDFs</p>"})
+	page, err := Publish(ctx, sock, PublishRequest{Dir: filepath.Join(dir, "gemi"), HTML: "<p>After the files</p>"})
 	if err != nil || page.ID != secondResp.ID {
-		t.Fatalf("HTML after a PDF went to %q (%v), want %q", page.ID, err, secondResp.ID)
+		t.Fatalf("HTML after a file went to %q (%v), want %q", page.ID, err, secondResp.ID)
 	}
-	if _, err := Publish(ctx, sock, PublishRequest{PDF: []byte("not a pdf")}); err == nil {
-		t.Fatal("a file that is not a PDF should fail")
+	atLimit := make([]byte, store.MaxPrototypeBytes)
+	if _, err := Publish(ctx, sock, PublishRequest{Filename: "a.zip", File: atLimit}); err != nil {
+		t.Fatalf("a file at the size limit: %v", err)
 	}
-	if _, err := Publish(ctx, sock, PublishRequest{PDF: []byte("%PDF-" + strings.Repeat("a", store.MaxPrototypeBytes-5))}); err != nil {
-		t.Fatalf("a PDF at the size limit: %v", err)
+	for name, req := range map[string]PublishRequest{
+		"empty":     {Filename: "a.csv"},
+		"unnamed":   {File: []byte("a")},
+		"oversized": {Filename: "a.zip", File: append(atLimit, 0)},
+		"with HTML": {Filename: "a.csv", File: []byte("a"), HTML: "<p>a</p>"},
+	} {
+		if _, err := Publish(ctx, sock, req); err == nil {
+			t.Errorf("%s file should fail", name)
+		}
 	}
 
 	// Publishing from an unrelated directory still uploads and returns the URL.

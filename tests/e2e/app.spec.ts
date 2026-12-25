@@ -2055,20 +2055,20 @@ test.describe('signed in', () => {
     await page.request.delete(`${FIRESTORE}/prototypes/${id}`, { headers: admin });
   });
 
-  test('a published PDF downloads under its title', async () => {
-    const pdf = Buffer.from('%PDF-1.4\n\xff\x00 bytes', 'latin1');
-    const id = createHash('sha256').update(pdf).digest('hex');
-    await put(page, `prototypes/${id}`, { html: '', pdf, title: 'CV: product/lead', kind: 'pdf', created_at: new Date() });
+  test('a published file downloads under its own name', async () => {
+    const file = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>\xff\x00', 'latin1');
+    const id = createHash('sha256').update(file).digest('hex');
+    await put(page, `prototypes/${id}`, { html: '', file, filename: 'logo.final.svg', title: 'Logo', kind: 'file', created_at: new Date() });
     await put(page, 'sessions/k', { id: 'k', title: 'knip', path: '/c/knip', aoe_status: 'idle', state: 'idle', updated_at: new Date(),
-      prototypes: [{ url: `/p/${id}`, title: 'CV: product/lead', kind: 'pdf', at: new Date() }] });
+      prototypes: [{ url: `/p/${id}`, title: 'Logo', kind: 'file', filename: 'logo.final.svg', at: new Date() }] });
 
     await page.goto('/app/#s-k');
-    const [pdfPage] = await Promise.all([page.waitForEvent('popup'), page.getByRole('link', { name: 'CV: product/lead' }).click()]);
-    const link = pdfPage.getByRole('link', { name: 'Download PDF' });
-    const [download] = await Promise.all([pdfPage.waitForEvent('download'), link.click()]);
-    expect(download.suggestedFilename()).toBe('CV product lead.pdf');
-    expect(readFileSync(await download.path())).toEqual(pdf);
-    await pdfPage.close();
+    const [filePage] = await Promise.all([page.waitForEvent('popup'), page.getByRole('link', { name: 'Logo' }).click()]);
+    const link = filePage.getByRole('link', { name: 'Download logo.final.svg' });
+    const [download] = await Promise.all([filePage.waitForEvent('download'), link.click()]);
+    expect(download.suggestedFilename()).toBe('logo.final.svg');
+    expect(readFileSync(await download.path())).toEqual(file);
+    await filePage.close();
     await page.request.delete(`${FIRESTORE}/prototypes/${id}`, { headers: admin });
   });
 

@@ -22,14 +22,14 @@ function button(label, onclick) {
   return b;
 }
 
-// The sandbox frame blocks downloads and mobile browsers do not render a PDF in
-// a frame, so the page offers the file itself.
-function showPDF(title, bytes) {
+// The blob URL has peyk's origin, so its type must be one no browser renders:
+// a published SVG or HTML file would otherwise run scripts as peyk.
+function showFile(title, filename, bytes) {
   const link = document.createElement("a");
   link.className = "button";
-  link.href = URL.createObjectURL(new Blob([bytes], { type: "application/pdf" }));
-  link.download = `${title.replace(/[\\/:*?"<>|\s]+/g, " ").trim() || "document"}.pdf`;
-  link.textContent = "Download PDF";
+  link.href = URL.createObjectURL(new Blob([bytes], { type: "application/octet-stream" }));
+  link.download = filename;
+  link.textContent = `Download ${filename}`;
   show(title, link);
 }
 
@@ -76,8 +76,8 @@ async function start(cfg) {
       const data = snap.data();
       const title = data.title || "Prototype";
       document.title = title;
-      if (data.pdf) {
-        showPDF(title, data.pdf.toUint8Array());
+      if (data.file) {
+        showFile(title, data.filename, data.file.toUint8Array());
         return;
       }
       const frame = document.createElement("iframe");

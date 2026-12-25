@@ -231,19 +231,21 @@ type Snapshot struct {
 // Prototype is a page a session published with Claude Code's Artifact tool or
 // `peyk publish`.
 type Prototype struct {
-	URL   string    `firestore:"url" json:"url"`
-	Title string    `firestore:"title" json:"title"`
-	Kind  string    `firestore:"kind" json:"kind"`
-	At    time.Time `firestore:"at" json:"at"`
+	URL   string `firestore:"url" json:"url"`
+	Title string `firestore:"title" json:"title"`
+	Kind  string `firestore:"kind" json:"kind"`
+	// Filename is set only for PrototypeFile.
+	Filename string    `firestore:"filename,omitempty" json:"filename,omitempty"`
+	At       time.Time `firestore:"at" json:"at"`
 }
 
-// A published page is a plain HTML page, a Design canvas, a PDF, or another
+// A published page is a plain HTML page, a Design canvas, a file to download, or another
 // Artifact type. A task asks for HTML, Design, or Any, which leaves the
 // choice between the two to the worker.
 const (
 	PrototypeHTML   = "html"
 	PrototypeDesign = "design"
-	PrototypePDF    = "pdf"
+	PrototypeFile   = "file"
 	PrototypeOther  = "other"
 	PrototypeAny    = "any"
 )

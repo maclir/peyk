@@ -43,16 +43,18 @@ const (
 	Prototypes    = "prototypes"
 )
 
-// MaxPrototypeBytes bounds an HTML page or PDF stored in Firestore, leaving
+// MaxPrototypeBytes bounds an HTML page or file stored in Firestore, leaving
 // headroom under Firestore's 1 MiB document limit for metadata and framing.
 const MaxPrototypeBytes = 900_000
 
-// Prototype is a self-contained HTML page or a PDF a worker published with `peyk publish`.
+// Prototype is a self-contained HTML page, or a File to download as Filename,
+// that a worker published with `peyk publish`.
 // Its id is a 64-character lowercase hex identifier that stays stable across
 // updates to the same prototype.
 type Prototype struct {
 	HTML      string    `firestore:"html"`
-	PDF       []byte    `firestore:"pdf,omitempty"`
+	File      []byte    `firestore:"file,omitempty"`
+	Filename  string    `firestore:"filename,omitempty"`
 	Title     string    `firestore:"title"`
 	Kind      string    `firestore:"kind"`
 	CreatedAt time.Time `firestore:"created_at"`

@@ -179,8 +179,8 @@ func TestPrototypesRecordsAndFindsSelfHostedPagesByConversation(t *testing.T) {
 	if err := reloaded.Record("conv-a", session.Prototype{URL: "/p/" + hexID, Title: "Hosted", Kind: session.PrototypeHTML, At: t2.Add(time.Minute)}); err != nil {
 		t.Fatal(err)
 	}
-	pdfURL := "/p/" + strings.Repeat("b2", 32)
-	if err := reloaded.Record("conv-a", session.Prototype{URL: pdfURL, Title: "CV", Kind: session.PrototypePDF, At: t2.Add(2 * time.Minute)}); err != nil {
+	fileURL := "/p/" + strings.Repeat("b2", 32)
+	if err := reloaded.Record("conv-a", session.Prototype{URL: fileURL, Title: "CV", Kind: session.PrototypeFile, Filename: "cv.pdf", At: t2.Add(2 * time.Minute)}); err != nil {
 		t.Fatal(err)
 	}
 	if got := reloaded.LatestHostedID("conv-a"); got != hexID {

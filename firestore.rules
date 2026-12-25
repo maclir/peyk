@@ -240,7 +240,7 @@ service cloud.firestore {
         && request.resource.data.created_at == request.time;
     }
 
-    // A self-contained HTML prototype or a PDF a worker published with
+    // A self-contained HTML prototype or a file a worker published with
     // `peyk publish`. Only the laptop agent writes them; the phone reads one by
     // its id to render or download it, and may delete it.
     match /prototypes/{id} {

@@ -115,7 +115,7 @@ func (p *Prototypes) LatestHostedID(conversationID string) string {
 		return ""
 	}
 	for _, proto := range saved[conversationID] {
-		if proto.Kind == session.PrototypePDF {
+		if proto.Kind != session.PrototypeHTML {
 			continue
 		}
 		if id, ok := strings.CutPrefix(proto.URL, "/p/"); ok && isHexID(id) {

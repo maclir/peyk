@@ -1,7 +1,6 @@
 package agent
 
 import (
-	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -22,13 +21,14 @@ import (
 )
 
 // PublishRequest is what `peyk publish` sends to the running agent. It carries
-// either HTML or PDF.
+// either HTML to render or a named File to download.
 type PublishRequest struct {
-	Dir   string `json:"dir"`
-	Title string `json:"title"`
-	HTML  string `json:"html,omitempty"`
-	PDF   []byte `json:"pdf,omitempty"`
-	New   bool   `json:"new,omitempty"`
+	Dir      string `json:"dir"`
+	Title    string `json:"title"`
+	HTML     string `json:"html,omitempty"`
+	File     []byte `json:"file,omitempty"`
+	Filename string `json:"filename,omitempty"`
+	New      bool   `json:"new,omitempty"`
 }
 
 // PublishResponse is what the agent answers `peyk publish` with.
@@ -65,7 +65,7 @@ func handlePublishConn(ctx context.Context, conn net.Conn, out chan<- PublishCal
 	defer conn.Close()
 	_ = conn.SetDeadline(time.Now().Add(publishTimeout))
 	var req PublishRequest
-	// JSON escapes HTML and carries a PDF as base64, so the request is larger
+	// JSON escapes HTML and carries a file as base64, so the request is larger
 	// than the document it holds.
 	limited := io.LimitReader(conn, 2*store.MaxPrototypeBytes+64<<10)
 	if err := json.NewDecoder(limited).Decode(&req); err != nil {
@@ -130,32 +130,29 @@ func ValidatePrototypeHTML(body string) error {
 	return nil
 }
 
-// ValidatePDF checks that body is a PDF that fits in Firestore.
-func ValidatePDF(body []byte) error {
-	if !bytes.HasPrefix(body, []byte("%PDF-")) {
-		return errors.New("file is not a PDF")
+// Validate checks that r carries one document that fits in Firestore.
+func (r PublishRequest) Validate() error {
+	if r.Filename == "" && len(r.File) == 0 {
+		return ValidatePrototypeHTML(r.HTML)
 	}
-	if len(body) > store.MaxPrototypeBytes {
-		return fmt.Errorf("PDF is %d bytes, over the %d-byte limit", len(body), store.MaxPrototypeBytes)
+	switch {
+	case r.HTML != "":
+		return errors.New("publish either HTML or a file, not both")
+	case r.Filename == "":
+		return errors.New("file has no name")
+	case len(r.File) == 0:
+		return errors.New("file is empty")
+	case len(r.File) > store.MaxPrototypeBytes:
+		return fmt.Errorf("file is %d bytes, over the %d-byte limit", len(r.File), store.MaxPrototypeBytes)
 	}
 	return nil
 }
 
-func (r PublishRequest) validate() error {
-	if len(r.PDF) == 0 {
-		return ValidatePrototypeHTML(r.HTML)
-	}
-	if r.HTML != "" {
-		return errors.New("publish either HTML or a PDF, not both")
-	}
-	return ValidatePDF(r.PDF)
-}
-
-// hostedPDFID returns the id of the PDF s published under title, or "". One
-// conversation can publish several PDFs, so the title tells them apart.
-func hostedPDFID(s session.Snapshot, title string) string {
+// hostedFileID returns the id of the file s published as filename, or "". One
+// conversation can publish several files, so the name tells them apart.
+func hostedFileID(s session.Snapshot, filename string) string {
 	for _, p := range s.Prototypes {
-		if id, ok := strings.CutPrefix(p.URL, "/p/"); ok && p.Kind == session.PrototypePDF && p.Title == title {
+		if id, ok := strings.CutPrefix(p.URL, "/p/"); ok && p.Kind == session.PrototypeFile && p.Filename == filename {
 			return id
 		}
 	}
@@ -186,7 +183,7 @@ func ExtractHTMLTitle(body, fallback string) string {
 }
 
 func (a *Agent) handlePublish(ctx context.Context, req PublishRequest) PublishResponse {
-	if err := req.validate(); err != nil {
+	if err := req.Validate(); err != nil {
 		return PublishResponse{Error: err.Error()}
 	}
 	// Refresh before matching so a newly started or cleared conversation has
@@ -198,8 +195,11 @@ func (a *Agent) handlePublish(ctx context.Context, req PublishRequest) PublishRe
 	}
 	s, matched := matchSessionDir(a.sessions, req.Dir)
 	title, kind := strings.TrimSpace(req.Title), session.PrototypeHTML
-	if len(req.PDF) > 0 {
-		kind = session.PrototypePDF
+	if req.Filename != "" {
+		kind = session.PrototypeFile
+		if title == "" {
+			title = req.Filename
+		}
 	}
 	if title == "" {
 		title = ExtractHTMLTitle(req.HTML, "")
@@ -207,8 +207,8 @@ func (a *Agent) handlePublish(ctx context.Context, req PublishRequest) PublishRe
 	var id string
 	switch {
 	case req.New || !matched || s.Transcript.ID == "":
-	case kind == session.PrototypePDF:
-		id = hostedPDFID(s, title)
+	case kind == session.PrototypeFile:
+		id = hostedFileID(s, req.Filename)
 	case a.LatestPrototype != nil:
 		id = a.LatestPrototype(s.Transcript.ID)
 	}
@@ -223,7 +223,8 @@ func (a *Agent) handlePublish(ctx context.Context, req PublishRequest) PublishRe
 	now := a.Now()
 	doc := store.Prototype{
 		HTML:      req.HTML,
-		PDF:       req.PDF,
+		File:      req.File,
+		Filename:  req.Filename,
 		Title:     title,
 		Kind:      kind,
 		CreatedAt: now,
@@ -232,7 +233,7 @@ func (a *Agent) handlePublish(ctx context.Context, req PublishRequest) PublishRe
 		return PublishResponse{Error: err.Error()}
 	}
 	if matched && s.Transcript.ID != "" && a.RecordPrototype != nil {
-		proto := session.Prototype{URL: pathURL, Title: title, Kind: kind, At: now}
+		proto := session.Prototype{URL: pathURL, Title: title, Kind: kind, Filename: req.Filename, At: now}
 		if err := a.RecordPrototype(s.Transcript.ID, proto); err != nil {
 			return PublishResponse{Error: fmt.Sprintf("record prototype: %v", err)}
 		}

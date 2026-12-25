@@ -3,9 +3,11 @@ package main
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -123,11 +125,7 @@ func TestParsePublishArgs(t *testing.T) {
 
 func TestPublishPrototypeSendsFileOverSocket(t *testing.T) {
 	dir := t.TempDir()
-	htmlPath := filepath.Join(dir, "working-tag.html")
-	body := "<!doctype html><title>Motion Demo</title><p>hi</p>"
-	if err := os.WriteFile(htmlPath, []byte(body), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	const page = "<!doctype html><title>Motion Demo</title><p>hi</p>"
 	sockDir, err := os.MkdirTemp("/tmp", "peyk-pub-*")
 	if err != nil {
 		t.Fatal(err)
@@ -142,20 +140,32 @@ func TestPublishPrototypeSendsFileOverSocket(t *testing.T) {
 	defer cancel()
 	calls := make(chan agent.PublishCall, 1)
 	go agent.ServePublish(ctx, ln, calls)
-	go func() {
-		call := <-calls
-		if call.Req.Dir != "/code/peyk" || call.Req.Title != "Motion Demo" || call.Req.HTML != body {
-			call.Reply <- agent.PublishResponse{Error: "unexpected request"}
-			return
+	for _, tc := range []struct {
+		name, body string
+		want       agent.PublishRequest
+	}{
+		{"working-tag.HTML", page, agent.PublishRequest{Dir: "/code/peyk", Title: "Motion Demo", HTML: page}},
+		{"data.csv", "a,b\xff", agent.PublishRequest{Dir: "/code/peyk", Filename: "data.csv", File: []byte("a,b\xff")}},
+	} {
+		path := filepath.Join(dir, tc.name)
+		if err := os.WriteFile(path, []byte(tc.body), 0o600); err != nil {
+			t.Fatal(err)
 		}
-		call.Reply <- agent.PublishResponse{ID: "abc", URL: "https://peyk.test/p/abc"}
-	}()
-	var out bytes.Buffer
-	if err := publishPrototype(ctx, []string{htmlPath}, sock, "/code/peyk", &out); err != nil {
-		t.Fatal(err)
-	}
-	if strings.TrimSpace(out.String()) != "https://peyk.test/p/abc" {
-		t.Fatalf("out = %q", out.String())
+		go func() {
+			call := <-calls
+			if !reflect.DeepEqual(call.Req, tc.want) {
+				call.Reply <- agent.PublishResponse{Error: fmt.Sprintf("unexpected request %+v", call.Req)}
+				return
+			}
+			call.Reply <- agent.PublishResponse{ID: "abc", URL: "https://peyk.test/p/abc"}
+		}()
+		var out bytes.Buffer
+		if err := publishPrototype(ctx, []string{path}, sock, "/code/peyk", &out); err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if strings.TrimSpace(out.String()) != "https://peyk.test/p/abc" {
+			t.Fatalf("%s: out = %q", tc.name, out.String())
+		}
 	}
 }
 
