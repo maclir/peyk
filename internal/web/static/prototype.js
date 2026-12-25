@@ -22,6 +22,17 @@ function button(label, onclick) {
   return b;
 }
 
+// The sandbox frame blocks downloads and mobile browsers do not render a PDF in
+// a frame, so the page offers the file itself.
+function showPDF(title, bytes) {
+  const link = document.createElement("a");
+  link.className = "button";
+  link.href = URL.createObjectURL(new Blob([bytes], { type: "application/pdf" }));
+  link.download = `${title.replace(/[\\/:*?"<>|\s]+/g, " ").trim() || "document"}.pdf`;
+  link.textContent = "Download PDF";
+  show(title, link);
+}
+
 if (!config) {
   show("This copy of peyk is not connected to Firebase.");
 } else {
@@ -65,6 +76,10 @@ async function start(cfg) {
       const data = snap.data();
       const title = data.title || "Prototype";
       document.title = title;
+      if (data.pdf) {
+        showPDF(title, data.pdf.toUint8Array());
+        return;
+      }
       const frame = document.createElement("iframe");
       frame.src = "/sandbox";
       frame.setAttribute("sandbox", "allow-scripts");

@@ -58,7 +58,7 @@ func TestFirestoreRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	protoID := "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
-	wantProto := Prototype{HTML: "<!doctype html><p>hi</p>", Title: "Demo", Kind: session.PrototypeHTML, CreatedAt: at}
+	wantProto := Prototype{HTML: "<!doctype html><p>hi</p>", PDF: []byte("%PDF-\xff"), Title: "Demo", Kind: session.PrototypeHTML, CreatedAt: at}
 	if err := s.Put(ctx, Prototypes, protoID, wantProto); err != nil {
 		t.Fatal(err)
 	}
@@ -70,7 +70,7 @@ func TestFirestoreRoundTrip(t *testing.T) {
 	if err := pdoc.DataTo(&gotProto); err != nil {
 		t.Fatal(err)
 	}
-	if gotProto.HTML != wantProto.HTML || gotProto.Title != wantProto.Title || gotProto.Kind != wantProto.Kind {
+	if gotProto.HTML != wantProto.HTML || string(gotProto.PDF) != string(wantProto.PDF) || gotProto.Title != wantProto.Title || gotProto.Kind != wantProto.Kind {
 		t.Fatalf("prototype round trip: %+v", gotProto)
 	}
 	if err := s.Delete(ctx, Prototypes, protoID); err != nil {

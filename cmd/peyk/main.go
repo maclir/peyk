@@ -24,7 +24,7 @@ const usage = `usage: peyk <command>
   agent          publish session state for the phone until stopped
   ping           tell a running agent that something changed (for hooks)
   hook           record an Antigravity lifecycle hook event from stdin and ping the agent
-  publish <file> host a self-contained HTML prototype in peyk and link it to this worker
+  publish <file> host a self-contained HTML prototype or a PDF in peyk and link it to this worker
   usage          save Claude Code's or Antigravity's limits from status line JSON on stdin (for statusLine)
   owner <email>  admit this Google account to peyk after its first sign-in
   import-tasks   add tasks from a JSON array on stdin: [{"project","text","created_at"}]

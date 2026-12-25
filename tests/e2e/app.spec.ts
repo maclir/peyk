@@ -1,5 +1,6 @@
 import { expect, Locator, Page, test } from '@playwright/test';
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 
 // The test server runs against the Auth and Firestore emulators (make
 // test-server). Data the laptop agent would publish is seeded through the
@@ -12,10 +13,11 @@ const EMAIL = 'owner@example.com';
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
 const PNG2 = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=', 'base64');
 
-type Value = string | number | boolean | Date | null | Value[] | { [k: string]: Value };
+type Value = string | number | boolean | Date | Buffer | null | Value[] | { [k: string]: Value };
 
 function encode(v: Value): Record<string, unknown> {
   if (v === null) return { nullValue: null };
+  if (Buffer.isBuffer(v)) return { bytesValue: v.toString('base64') };
   if (v instanceof Date) return { timestampValue: v.toISOString() };
   if (Array.isArray(v)) return { arrayValue: { values: v.map(encode) } };
   if (typeof v === 'string') return { stringValue: v };
@@ -2050,6 +2052,23 @@ test.describe('signed in', () => {
     await protoPage.goto(`/p/${'0'.repeat(64)}`);
     await expect(protoPage.getByText('Prototype not found.')).toBeVisible();
     await protoPage.close();
+    await page.request.delete(`${FIRESTORE}/prototypes/${id}`, { headers: admin });
+  });
+
+  test('a published PDF downloads under its title', async () => {
+    const pdf = Buffer.from('%PDF-1.4\n\xff\x00 bytes', 'latin1');
+    const id = createHash('sha256').update(pdf).digest('hex');
+    await put(page, `prototypes/${id}`, { html: '', pdf, title: 'CV: product/lead', kind: 'pdf', created_at: new Date() });
+    await put(page, 'sessions/k', { id: 'k', title: 'knip', path: '/c/knip', aoe_status: 'idle', state: 'idle', updated_at: new Date(),
+      prototypes: [{ url: `/p/${id}`, title: 'CV: product/lead', kind: 'pdf', at: new Date() }] });
+
+    await page.goto('/app/#s-k');
+    const [pdfPage] = await Promise.all([page.waitForEvent('popup'), page.getByRole('link', { name: 'CV: product/lead' }).click()]);
+    const link = pdfPage.getByRole('link', { name: 'Download PDF' });
+    const [download] = await Promise.all([pdfPage.waitForEvent('download'), link.click()]);
+    expect(download.suggestedFilename()).toBe('CV product lead.pdf');
+    expect(readFileSync(await download.path())).toEqual(pdf);
+    await pdfPage.close();
     await page.request.delete(`${FIRESTORE}/prototypes/${id}`, { headers: admin });
   });
 

@@ -103,7 +103,7 @@ func (p *Prototypes) Record(conversationID string, proto session.Prototype) erro
 }
 
 // LatestHostedID returns the 64-hex id of the newest self-hosted `/p/<id>`
-// prototype recorded for conversationID, or "" when none exists.
+// HTML prototype recorded for conversationID, or "" when none exists.
 func (p *Prototypes) LatestHostedID(conversationID string) string {
 	if p.Path == "" || conversationID == "" {
 		return ""
@@ -115,6 +115,9 @@ func (p *Prototypes) LatestHostedID(conversationID string) string {
 		return ""
 	}
 	for _, proto := range saved[conversationID] {
+		if proto.Kind == session.PrototypePDF {
+			continue
+		}
 		if id, ok := strings.CutPrefix(proto.URL, "/p/"); ok && isHexID(id) {
 			return id
 		}

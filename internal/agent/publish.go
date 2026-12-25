@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -20,11 +21,13 @@ import (
 	"github.com/maclir/peyk/internal/store"
 )
 
-// PublishRequest is what `peyk publish` sends to the running agent.
+// PublishRequest is what `peyk publish` sends to the running agent. It carries
+// either HTML or PDF.
 type PublishRequest struct {
 	Dir   string `json:"dir"`
 	Title string `json:"title"`
-	HTML  string `json:"html"`
+	HTML  string `json:"html,omitempty"`
+	PDF   []byte `json:"pdf,omitempty"`
 	New   bool   `json:"new,omitempty"`
 }
 
@@ -62,7 +65,9 @@ func handlePublishConn(ctx context.Context, conn net.Conn, out chan<- PublishCal
 	defer conn.Close()
 	_ = conn.SetDeadline(time.Now().Add(publishTimeout))
 	var req PublishRequest
-	limited := io.LimitReader(conn, store.MaxPrototypeBytes+64<<10)
+	// JSON escapes HTML and carries a PDF as base64, so the request is larger
+	// than the document it holds.
+	limited := io.LimitReader(conn, 2*store.MaxPrototypeBytes+64<<10)
 	if err := json.NewDecoder(limited).Decode(&req); err != nil {
 		_ = json.NewEncoder(conn).Encode(PublishResponse{Error: fmt.Sprintf("decode publish request: %v", err)})
 		return
@@ -125,6 +130,38 @@ func ValidatePrototypeHTML(body string) error {
 	return nil
 }
 
+// ValidatePDF checks that body is a PDF that fits in Firestore.
+func ValidatePDF(body []byte) error {
+	if !bytes.HasPrefix(body, []byte("%PDF-")) {
+		return errors.New("file is not a PDF")
+	}
+	if len(body) > store.MaxPrototypeBytes {
+		return fmt.Errorf("PDF is %d bytes, over the %d-byte limit", len(body), store.MaxPrototypeBytes)
+	}
+	return nil
+}
+
+func (r PublishRequest) validate() error {
+	if len(r.PDF) == 0 {
+		return ValidatePrototypeHTML(r.HTML)
+	}
+	if r.HTML != "" {
+		return errors.New("publish either HTML or a PDF, not both")
+	}
+	return ValidatePDF(r.PDF)
+}
+
+// hostedPDFID returns the id of the PDF s published under title, or "". One
+// conversation can publish several PDFs, so the title tells them apart.
+func hostedPDFID(s session.Snapshot, title string) string {
+	for _, p := range s.Prototypes {
+		if id, ok := strings.CutPrefix(p.URL, "/p/"); ok && p.Kind == session.PrototypePDF && p.Title == title {
+			return id
+		}
+	}
+	return ""
+}
+
 func newPrototypeID() (string, error) {
 	var buf [32]byte
 	if _, err := rand.Read(buf[:]); err != nil {
@@ -149,7 +186,7 @@ func ExtractHTMLTitle(body, fallback string) string {
 }
 
 func (a *Agent) handlePublish(ctx context.Context, req PublishRequest) PublishResponse {
-	if err := ValidatePrototypeHTML(req.HTML); err != nil {
+	if err := req.validate(); err != nil {
 		return PublishResponse{Error: err.Error()}
 	}
 	// Refresh before matching so a newly started or cleared conversation has
@@ -160,8 +197,19 @@ func (a *Agent) handlePublish(ctx context.Context, req PublishRequest) PublishRe
 		}
 	}
 	s, matched := matchSessionDir(a.sessions, req.Dir)
+	title, kind := strings.TrimSpace(req.Title), session.PrototypeHTML
+	if len(req.PDF) > 0 {
+		kind = session.PrototypePDF
+	}
+	if title == "" {
+		title = ExtractHTMLTitle(req.HTML, "")
+	}
 	var id string
-	if !req.New && matched && s.Transcript.ID != "" && a.LatestPrototype != nil {
+	switch {
+	case req.New || !matched || s.Transcript.ID == "":
+	case kind == session.PrototypePDF:
+		id = hostedPDFID(s, title)
+	case a.LatestPrototype != nil:
 		id = a.LatestPrototype(s.Transcript.ID)
 	}
 	if id == "" {
@@ -172,22 +220,19 @@ func (a *Agent) handlePublish(ctx context.Context, req PublishRequest) PublishRe
 		}
 	}
 	pathURL := "/p/" + id
-	title := strings.TrimSpace(req.Title)
-	if title == "" {
-		title = ExtractHTMLTitle(req.HTML, "")
-	}
 	now := a.Now()
 	doc := store.Prototype{
 		HTML:      req.HTML,
+		PDF:       req.PDF,
 		Title:     title,
-		Kind:      session.PrototypeHTML,
+		Kind:      kind,
 		CreatedAt: now,
 	}
 	if err := a.Store.Put(ctx, store.Prototypes, id, doc); err != nil {
 		return PublishResponse{Error: err.Error()}
 	}
 	if matched && s.Transcript.ID != "" && a.RecordPrototype != nil {
-		proto := session.Prototype{URL: pathURL, Title: title, Kind: session.PrototypeHTML, At: now}
+		proto := session.Prototype{URL: pathURL, Title: title, Kind: kind, At: now}
 		if err := a.RecordPrototype(s.Transcript.ID, proto); err != nil {
 			return PublishResponse{Error: fmt.Sprintf("record prototype: %v", err)}
 		}

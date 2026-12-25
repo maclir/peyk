@@ -360,8 +360,8 @@ const protoPageHTML = `<!doctype html>
 <style>html,body{margin:0;height:100%;color-scheme:light dark;font:16px/1.5 system-ui,sans-serif;color:#18212e;background:#f5f6f8}
 @media(prefers-color-scheme:dark){html,body{color:#e4e9f1;background:#131516}}
 main{padding:2rem 1rem;max-width:36rem;margin:0 auto}
-button{font:inherit;font-weight:600;padding:.6rem 1rem;border-radius:10px;border:1px solid #2f54c8;background:#2f54c8;color:#f5f6f8;cursor:pointer}
-@media(prefers-color-scheme:dark){button{border-color:#8aa6ff;background:#8aa6ff;color:#131516}}
+button,.button{display:inline-block;text-decoration:none;font:inherit;font-weight:600;padding:.6rem 1rem;border-radius:10px;border:1px solid #2f54c8;background:#2f54c8;color:#f5f6f8;cursor:pointer}
+@media(prefers-color-scheme:dark){button,.button{border-color:#8aa6ff;background:#8aa6ff;color:#131516}}
 iframe{display:block;width:100%;height:100%;border:0}</style></head>
 <body data-firebase="{{.Config}}" data-id="{{.ID}}"><main id="status"><p>Loading…</p></main>
 <script type="module" src="/static/prototype.js"></script></body></html>`

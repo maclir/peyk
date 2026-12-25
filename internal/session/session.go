@@ -237,12 +237,13 @@ type Prototype struct {
 	At    time.Time `firestore:"at" json:"at"`
 }
 
-// A published page is a plain HTML page, a Design canvas, or another
+// A published page is a plain HTML page, a Design canvas, a PDF, or another
 // Artifact type. A task asks for HTML, Design, or Any, which leaves the
 // choice between the two to the worker.
 const (
 	PrototypeHTML   = "html"
 	PrototypeDesign = "design"
+	PrototypePDF    = "pdf"
 	PrototypeOther  = "other"
 	PrototypeAny    = "any"
 )

@@ -124,6 +124,35 @@ func TestPublishStoresHTMLAndAttachesItToTheMatchingWorker(t *testing.T) {
 		t.Fatalf("after --new session prototypes = %+v", snap.Prototypes)
 	}
 
+	// A PDF is replaced by title, and never takes over a page or another PDF.
+	publishPDF := func(title, body string) PublishResponse {
+		t.Helper()
+		resp, err := Publish(ctx, sock, PublishRequest{Dir: filepath.Join(dir, "gemi"), Title: title, PDF: []byte(body)})
+		if err != nil {
+			t.Fatalf("Publish PDF: %v", err)
+		}
+		return resp
+	}
+	first, other := publishPDF("CV", "%PDF-1"), publishPDF("CV product", "%PDF-2")
+	again := publishPDF("CV", "%PDF-3")
+	if first.ID == secondResp.ID || first.ID == other.ID || again.ID != first.ID {
+		t.Fatalf("PDF ids = %q %q %q", first.ID, other.ID, again.ID)
+	}
+	stored, _ = mem.Get(store.Prototypes, first.ID)
+	if doc := stored.(store.Prototype); string(doc.PDF) != "%PDF-3" || doc.HTML != "" || doc.Kind != session.PrototypePDF {
+		t.Fatalf("stored PDF = %+v", doc)
+	}
+	page, err := Publish(ctx, sock, PublishRequest{Dir: filepath.Join(dir, "gemi"), HTML: "<p>After the PDFs</p>"})
+	if err != nil || page.ID != secondResp.ID {
+		t.Fatalf("HTML after a PDF went to %q (%v), want %q", page.ID, err, secondResp.ID)
+	}
+	if _, err := Publish(ctx, sock, PublishRequest{PDF: []byte("not a pdf")}); err == nil {
+		t.Fatal("a file that is not a PDF should fail")
+	}
+	if _, err := Publish(ctx, sock, PublishRequest{PDF: []byte("%PDF-" + strings.Repeat("a", store.MaxPrototypeBytes-5))}); err != nil {
+		t.Fatalf("a PDF at the size limit: %v", err)
+	}
+
 	// Publishing from an unrelated directory still uploads and returns the URL.
 	otherHTML := "<p>Standalone</p>"
 	otherResp, err := Publish(ctx, sock, PublishRequest{Dir: filepath.Join(dir, "elsewhere"), Title: "Standalone", HTML: otherHTML})
